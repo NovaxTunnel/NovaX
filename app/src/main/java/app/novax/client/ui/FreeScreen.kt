@@ -36,6 +36,7 @@ fun FreeScreen(onOpenServers: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val subs by Store.subs.collectAsStateWithLifecycle()
+    val appSettings by Store.settings.collectAsStateWithLifecycle()
     var scanSource by remember { mutableStateOf<List<String>?>(null) }
     var scanTitle by remember { mutableStateOf("") }
     var subsOpen by remember { mutableStateOf(true) }
@@ -56,7 +57,7 @@ fun FreeScreen(onOpenServers: () -> Unit) {
         Text("رایگان", color = TextHi, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp))
         Text("فقط دو ابزار در دسترس است: اسکن و آزمایش کانفیگ‌های عمومی، و اشتراک‌های رایگان آماده.", color = TextLo, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp))
 
-        FreeMethod(Icons.Rounded.Search, "۱) اسکن کانفیگ‌های رایگان", "از منابع عمومی ایرانی و جهانی دریافت می‌کند، موارد تکراری و نامعتبر را کنار می‌گذارد و کانفیگ‌های پاسخ‌گو را جدا می‌کند.", "شروع اسکن") {
+        FreeMethod(Icons.Rounded.Search, "۱) اسکن کانفیگ‌های رایگان", "از منابع عمومی ایرانی و جهانی دریافت می‌کند، موارد تکراری و نامعتبر را کنار می‌گذارد و کانفیگ‌های پاسخ‌گو را جدا می‌کند.", "شروع اسکن", appSettings.buttonColors["scan_free"]?.let { Color(it.toULong()) }) {
             scanTitle = "اسکن کانفیگ‌های عمومی"
             scanSource = RemoteSources.listSources(ctx)
         }
@@ -80,7 +81,7 @@ fun FreeScreen(onOpenServers: () -> Unit) {
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(name, color = TextHi, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
                         if (busyUrl == url) CircularProgressIndicator(Modifier.size(20.dp), color = Cyan, strokeWidth = 2.dp)
-                        else NovaChip(if (added) "به‌روزرسانی" else "افزودن", true) {
+                        else NovaChip(if (added) "به‌روزرسانی" else "افزودن", true, {
                             if (busyUrl != null) return@NovaChip
                             scope.launch {
                                 busyUrl = url
@@ -93,11 +94,11 @@ fun FreeScreen(onOpenServers: () -> Unit) {
                                     toast("دریافت ناموفق بود: ${e.message ?: "خطای شبکه"}")
                                 } finally { busyUrl = null }
                             }
-                        }
+                        }, appSettings.buttonColors["free_sub_add"]?.let { Color(it.toULong()) })
                     }
                 }
                 Spacer(Modifier.height(6.dp))
-                NovaChip(if (refreshing) "در حال به‌روزرسانی…" else "به‌روزرسانی فهرست منابع", false) {
+                NovaChip(if (refreshing) "در حال به‌روزرسانی…" else "به‌روزرسانی فهرست منابع", false, {
                     if (!refreshing) scope.launch {
                         refreshing = true
                         val ok = RemoteSources.refresh(ctx)
@@ -105,7 +106,7 @@ fun FreeScreen(onOpenServers: () -> Unit) {
                         toast(if (ok) "فهرست منابع به‌روز شد" else "به‌روزرسانی آنلاین ممکن نشد")
                         refreshing = false
                     }
-                }
+                }, appSettings.buttonColors["refresh_sources"]?.let { Color(it.toULong()) })
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -122,7 +123,7 @@ private fun IconBadge(icon: ImageVector) {
 }
 
 @Composable
-private fun FreeMethod(icon: ImageVector, title: String, desc: String, action: String, onClick: () -> Unit) {
+private fun FreeMethod(icon: ImageVector, title: String, desc: String, action: String, actionColor: Color?, onClick: () -> Unit) {
     GlassCard(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconBadge(icon)
@@ -133,7 +134,7 @@ private fun FreeMethod(icon: ImageVector, title: String, desc: String, action: S
             }
         }
         Spacer(Modifier.height(10.dp))
-        NovaChip(action, true, onClick)
+        NovaChip(action, true, onClick, actionColor)
     }
 }
 
