@@ -58,9 +58,18 @@ fun HomeScreen(onToggle: () -> Unit, onOpenServers: () -> Unit) {
     var ipDetails by remember { mutableStateOf<IpDetails?>(null) }
     var ipLoading by remember { mutableStateOf(false) }
     LaunchedEffect(s is VpnState.Connected) {
-        ipLoading = true
-        ipDetails = withContext(Dispatchers.IO) { IpLookup.fetch() }
-        ipLoading = false
+        if (s is VpnState.Connected) {
+            ipDetails = null
+            ipLoading = true
+            try {
+                ipDetails = withContext(Dispatchers.IO) { IpLookup.fetch() }
+            } finally {
+                ipLoading = false
+            }
+        } else {
+            ipLoading = false
+            ipDetails = null
+        }
     }
     val statusText: String
     val statusColor: Color
@@ -94,23 +103,24 @@ fun HomeScreen(onToggle: () -> Unit, onOpenServers: () -> Unit) {
             Text(fmtDuration(now - since), color = TextLo, fontSize = 15.sp)
         }
 
-        Spacer(Modifier.height(14.dp))
-        GlassCard(Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("IP عمومی", color = TextLo, fontSize = 12.sp)
-                    Text(
-                        if (ipLoading) "در حال دریافت..." else ipDetails?.ip ?: "در دسترس نیست",
-                        color = TextHi, fontSize = 17.sp, fontWeight = FontWeight.SemiBold
-                    )
-                    if (ipDetails != null) {
-                        Text(ipDetails!!.country, color = TextLo, fontSize = 12.sp)
+        if (s is VpnState.Connected) {
+            Spacer(Modifier.height(14.dp))
+            GlassCard(Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("IP عمومی", color = TextLo, fontSize = 12.sp)
+                        Text(
+                            if (ipLoading) "در حال دریافت..." else ipDetails?.ip ?: "در دسترس نیست",
+                            color = TextHi, fontSize = 17.sp, fontWeight = FontWeight.SemiBold
+                        )
+                        if (ipDetails != null) {
+                            Text(ipDetails!!.country, color = TextLo, fontSize = 12.sp)
+                        }
                     }
+                    Text(ipDetails?.flag?.ifBlank { "🌐" } ?: "🌐", fontSize = 30.sp)
                 }
-                Text(ipDetails?.flag?.ifBlank { "🌐" } ?: "🌐", fontSize = 30.sp)
             }
         }
-        Spacer(Modifier.height(14.dp))
         Spacer(Modifier.height(14.dp))
         GlassCard(Modifier.fillMaxWidth(), onClick = onOpenServers) {
             Row(verticalAlignment = Alignment.CenterVertically) {

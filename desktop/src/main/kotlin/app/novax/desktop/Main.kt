@@ -3,6 +3,13 @@ package app.novax.desktop
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.background
@@ -261,7 +268,7 @@ private fun DesktopUi(initialFile: String?) {
         surfaceVariant = pal.surface, onSurface = Color(0xFFF1F5FF), onBackground = Color(0xFFF1F5FF),
     )) {
       Surface(Modifier.fillMaxSize(), color = pal.bg) {
-        Column(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(pal.primary.copy(alpha = 0.18f), pal.bg))).verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(pal.primary.copy(alpha = 0.18f), pal.bg))).verticalScroll(rememberScrollState()).padding(24.dp).animateContentSize(tween(240)), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
@@ -284,7 +291,11 @@ private fun DesktopUi(initialFile: String?) {
             TabRow(selectedTabIndex = tab, containerColor = pal.surface.copy(alpha = 0.55f), contentColor = pal.secondary) {
                 listOf("اصلی", "اشتراک‌ها", "کانفیگ‌ها", "رایگان", "تنظیمات").forEachIndexed { i, t -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) }) }
             }
-            if (tab == 0) {
+            AnimatedVisibility(
+                visible = tab == 0,
+                enter = fadeIn(tween(240)) + slideInHorizontally(tween(260)) { it / 18 },
+                exit = fadeOut(tween(160)) + slideOutHorizontally(tween(180)) { -it / 24 },
+            ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Engine.values().forEach { e ->
                     FilterChip(engine == e, {
@@ -298,19 +309,25 @@ private fun DesktopUi(initialFile: String?) {
                 if (dialog.file != null) openConfig(File(dialog.directory, dialog.file))
             }) { Text("وارد کردن کانفیگ") }
             Text(config?.absolutePath ?: "فایلی انتخاب نشده است")
-            Card(Modifier.fillMaxWidth()) {
-                Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column {
-                        Text("IP عمومی", style = MaterialTheme.typography.labelMedium)
-                        Text(publicIp, style = MaterialTheme.typography.titleMedium)
-                        if (publicCountry.isNotBlank()) Text(publicCountry, style = MaterialTheme.typography.bodySmall)
+            if (running) {
+                Card(Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column {
+                            Text("IP عمومی", style = MaterialTheme.typography.labelMedium)
+                            Text(publicIp, style = MaterialTheme.typography.titleMedium)
+                            if (publicCountry.isNotBlank()) Text(publicCountry, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Text(publicFlag, style = MaterialTheme.typography.headlineMedium)
                     }
-                    Text(publicFlag, style = MaterialTheme.typography.headlineMedium)
                 }
             }
 
             }
-            if (tab == 1) {
+            AnimatedVisibility(
+                visible = tab == 1,
+                enter = fadeIn(tween(240)) + slideInHorizontally(tween(260)) { it / 18 },
+                exit = fadeOut(tween(160)) + slideOutHorizontally(tween(180)) { -it / 24 },
+            ) {
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Text("اشتراک‌ها", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                     Button(onClick = { subName = ""; subUrl = ""; subDialog = true }) { Text("+ افزودن اشتراک") }
@@ -359,7 +376,11 @@ private fun DesktopUi(initialFile: String?) {
                     )
                 }
             }
-            if (tab == 2) {
+            AnimatedVisibility(
+                visible = tab == 2,
+                enter = fadeIn(tween(240)) + slideInHorizontally(tween(260)) { it / 18 },
+                exit = fadeOut(tween(160)) + slideOutHorizontally(tween(180)) { -it / 24 },
+            ) {
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Text("کانفیگ‌ها", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                     val activeSub = subscriptions.firstOrNull { it.id == selectedSubId }
@@ -415,7 +436,11 @@ private fun DesktopUi(initialFile: String?) {
                     }
                 }
             }
-            if (tab == 3) {
+            AnimatedVisibility(
+                visible = tab == 3,
+                enter = fadeIn(tween(240)) + slideInHorizontally(tween(260)) { it / 18 },
+                exit = fadeOut(tween(160)) + slideOutHorizontally(tween(180)) { -it / 24 },
+            ) {
                 var subsList by remember { mutableStateOf(FreeConfigBatch.freeSubs) }
                 LaunchedEffect(Unit) {
                     subsList = withContext(Dispatchers.IO) { FreeConfigBatch.subsNow() }
@@ -555,7 +580,11 @@ private fun DesktopUi(initialFile: String?) {
             Text(status)
             Text("برای TUN باید برنامه را با Run as administrator اجرا کنید. در حالت TUN، ورودی tun در نسخهٔ کاری کانفیگ Mihomo یا sing-box فعال می‌شود. WireGuard با Xray اجرا می‌شود و فقط پراکسی محلی HTTP (پورت بالا) و SOCKS (پورت بعدی) می‌سازد.", style = MaterialTheme.typography.bodySmall)
             }
-            if (tab == 4) {
+            AnimatedVisibility(
+                visible = tab == 4,
+                enter = fadeIn(tween(240)) + slideInHorizontally(tween(260)) { it / 18 },
+                exit = fadeOut(tween(160)) + slideOutHorizontally(tween(180)) { -it / 24 },
+            ) {
                 var upd by remember { mutableStateOf<Update.Info?>(null) }
                 LaunchedEffect(Unit) { upd = withContext(Dispatchers.IO) { Update.latest() } }
                 Text("نسخهٔ فعلی: " + Update.currentVersion, style = MaterialTheme.typography.bodySmall)
