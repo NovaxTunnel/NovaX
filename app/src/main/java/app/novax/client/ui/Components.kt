@@ -6,6 +6,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -175,11 +178,17 @@ fun BottomBar(selected: Int, onSelect: (Int) -> Unit) {
     ) {
         items.forEachIndexed { i, (icon, label) ->
             val sel = i == selected
+            val itemColor by animateColorAsState(
+                targetValue = if (sel) Accent else Color.Transparent,
+                animationSpec = tween(220),
+                label = "navigation-item-color",
+            )
             Row(
                 Modifier
                     .weight(1f)
+                    .animateContentSize(tween(220))
                     .clip(RoundedCornerShape(22.dp))
-                    .then(if (sel) Modifier.background(Accent) else Modifier)
+                    .background(itemColor)
                     .clickable { onSelect(i) }
                     .padding(vertical = 11.dp),
                 horizontalArrangement = Arrangement.Center,
