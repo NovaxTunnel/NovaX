@@ -57,7 +57,7 @@ fun FreeScreen(onOpenServers: () -> Unit) {
         Text("رایگان", color = TextHi, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp))
         Text("فقط دو ابزار در دسترس است: اسکن و آزمایش کانفیگ‌های عمومی، و اشتراک‌های رایگان آماده.", color = TextLo, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp))
 
-        FreeMethod(Icons.Rounded.Search, "۱) اسکن کانفیگ‌های رایگان", "از منابع عمومی ایرانی و جهانی دریافت می‌کند، موارد تکراری و نامعتبر را کنار می‌گذارد و کانفیگ‌های پاسخ‌گو را جدا می‌کند.", "شروع اسکن", appSettings.buttonColors["scan_free"]?.let { Color(it.toULong()) }) {
+        FreeMethod(Icons.Rounded.Search, "۱) اسکن کانفیگ‌های رایگان", "از منابع عمومی ایرانی و جهانی دریافت می‌کند، موارد تکراری و نامعتبر را کنار می‌گذارد و کانفیگ‌های پاسخ‌گو را جدا می‌کند.", "شروع اسکن", appSettings.buttonColors["scan_free"]?.let { Color(it.toInt()) }) {
             scanTitle = "اسکن کانفیگ‌های عمومی"
             scanSource = RemoteSources.listSources(ctx)
         }
@@ -81,7 +81,7 @@ fun FreeScreen(onOpenServers: () -> Unit) {
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(name, color = TextHi, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
                         if (busyUrl == url) CircularProgressIndicator(Modifier.size(20.dp), color = Cyan, strokeWidth = 2.dp)
-                        else NovaChip(if (added) "به‌روزرسانی" else "افزودن", true, customColor = appSettings.buttonColors["free_sub_add"]?.let { Color(it.toULong()) }, onClick = {
+                        else NovaChip(if (added) "به‌روزرسانی" else "افزودن", true, customColor = appSettings.buttonColors["free_sub_add"]?.let { Color(it.toInt()) }, onClick = {
                             if (busyUrl != null) return@NovaChip
                             scope.launch {
                                 busyUrl = url
@@ -98,7 +98,7 @@ fun FreeScreen(onOpenServers: () -> Unit) {
                     }
                 }
                 Spacer(Modifier.height(6.dp))
-                NovaChip(if (refreshing) "در حال به‌روزرسانی…" else "به‌روزرسانی فهرست منابع", false, customColor = appSettings.buttonColors["refresh_sources"]?.let { Color(it.toULong()) }, onClick = {
+                NovaChip(if (refreshing) "در حال به‌روزرسانی…" else "به‌روزرسانی فهرست منابع", false, customColor = appSettings.buttonColors["refresh_sources"]?.let { Color(it.toInt()) }, onClick = {
                     if (!refreshing) scope.launch {
                         refreshing = true
                         val ok = RemoteSources.refresh(ctx)
