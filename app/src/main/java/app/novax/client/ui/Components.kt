@@ -179,7 +179,7 @@ fun BottomBar(selected: Int, onSelect: (Int) -> Unit) {
         items.forEachIndexed { i, (icon, label) ->
             val sel = i == selected
             val itemColor = animateColorAsState(
-                targetValue = if (sel) Accent else Color.Transparent,
+                targetValue = if (sel) MaterialTheme.colorScheme.primary else Color.Transparent,
                 animationSpec = tween(220),
                 label = "navigation-item-color",
             ).value
