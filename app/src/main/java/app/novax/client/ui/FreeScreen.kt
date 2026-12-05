@@ -81,7 +81,7 @@ fun FreeScreen(onOpenServers: () -> Unit) {
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(name, color = TextHi, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
                         if (busyUrl == url) CircularProgressIndicator(Modifier.size(20.dp), color = Cyan, strokeWidth = 2.dp)
-                        else NovaChip(if (added) "به‌روزرسانی" else "افزودن", true, {
+                        else NovaChip(if (added) "به‌روزرسانی" else "افزودن", true, customColor = appSettings.buttonColors["free_sub_add"]?.let { Color(it.toULong()) }, onClick = {
                             if (busyUrl != null) return@NovaChip
                             scope.launch {
                                 busyUrl = url
@@ -94,11 +94,11 @@ fun FreeScreen(onOpenServers: () -> Unit) {
                                     toast("دریافت ناموفق بود: ${e.message ?: "خطای شبکه"}")
                                 } finally { busyUrl = null }
                             }
-                        }, appSettings.buttonColors["free_sub_add"]?.let { Color(it.toULong()) })
+                        })
                     }
                 }
                 Spacer(Modifier.height(6.dp))
-                NovaChip(if (refreshing) "در حال به‌روزرسانی…" else "به‌روزرسانی فهرست منابع", false, {
+                NovaChip(if (refreshing) "در حال به‌روزرسانی…" else "به‌روزرسانی فهرست منابع", false, customColor = appSettings.buttonColors["refresh_sources"]?.let { Color(it.toULong()) }, onClick = {
                     if (!refreshing) scope.launch {
                         refreshing = true
                         val ok = RemoteSources.refresh(ctx)
@@ -106,7 +106,7 @@ fun FreeScreen(onOpenServers: () -> Unit) {
                         toast(if (ok) "فهرست منابع به‌روز شد" else "به‌روزرسانی آنلاین ممکن نشد")
                         refreshing = false
                     }
-                }, appSettings.buttonColors["refresh_sources"]?.let { Color(it.toULong()) })
+                })
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -134,7 +134,7 @@ private fun FreeMethod(icon: ImageVector, title: String, desc: String, action: S
             }
         }
         Spacer(Modifier.height(10.dp))
-        NovaChip(action, true, onClick, actionColor)
+        NovaChip(action, true, customColor = actionColor, onClick = onClick)
     }
 }
 
