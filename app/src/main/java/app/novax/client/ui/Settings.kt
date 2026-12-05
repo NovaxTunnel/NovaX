@@ -75,7 +75,6 @@ fun SettingsScreen(onPickApps: () -> Unit) {
             ChipRow(listOf("تک‌رنگ", "دورنگ", "سه‌رنگ"), st.paletteStyle - 1) { i ->
                 upd { it.copy(paletteStyle = i + 1) }
             }
-            Text("رنگ دکمه اتصال", color = TextLo, fontSize = 12.sp)
             val buttonSwatches = listOf(
                 "پیش‌فرض" to 0L,
                 "بنفش" to 0xFF7C5CFF.toLong(),
@@ -87,16 +86,24 @@ fun SettingsScreen(onPickApps: () -> Unit) {
                 "قرمز" to 0xFFEF4444.toLong(),
                 "سفید" to 0xFFF1F5FF.toLong(),
             )
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                buttonSwatches.forEach { (name, value) ->
-                    val selected = (st.buttonColors["connect"] ?: 0L) == value
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable {
-                        upd { current -> current.copy(buttonColors = if (value == 0L) current.buttonColors - "connect" else current.buttonColors + ("connect" to value)) }
-                    }) {
-                        Box(Modifier.size(34.dp).clip(CircleShape)
-                            .background(if (value == 0L) Brush.linearGradient(listOf(Violet, Cyan)) else Brush.linearGradient(listOf(Color(value.toULong()), Color(value.toULong()))))
-                            .border(if (selected) 3.dp else 1.dp, if (selected) Color.White else Color.White.copy(alpha = 0.25f), CircleShape))
-                        Text(name, color = if (selected) TextHi else TextLo, fontSize = 10.sp)
+            listOf(
+                "connect" to "اتصال",
+                "scan_free" to "اسکن کانفیگ رایگان",
+                "free_sub_add" to "افزودن اشتراک رایگان",
+                "refresh_sources" to "به‌روزرسانی منابع",
+            ).forEach { (key, label) ->
+                Text("رنگ دکمه: $label", color = TextLo, fontSize = 12.sp)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    buttonSwatches.forEach { (name, value) ->
+                        val selected = (st.buttonColors[key] ?: 0L) == value
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable {
+                            upd { current -> current.copy(buttonColors = if (value == 0L) current.buttonColors - key else current.buttonColors + (key to value)) }
+                        }) {
+                            Box(Modifier.size(32.dp).clip(CircleShape)
+                                .background(if (value == 0L) Brush.linearGradient(listOf(Violet, Cyan)) else Brush.linearGradient(listOf(Color(value.toULong()), Color(value.toULong()))))
+                                .border(if (selected) 3.dp else 1.dp, if (selected) Color.White else Color.White.copy(alpha = 0.25f), CircleShape))
+                            Text(name, color = if (selected) TextHi else TextLo, fontSize = 10.sp)
+                        }
                     }
                 }
             }
