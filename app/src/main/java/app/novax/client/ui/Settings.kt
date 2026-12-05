@@ -100,7 +100,7 @@ fun SettingsScreen(onPickApps: () -> Unit) {
                             upd { current -> current.copy(buttonColors = if (value == 0L) current.buttonColors - key else current.buttonColors + (key to value)) }
                         }) {
                             Box(Modifier.size(32.dp).clip(CircleShape)
-                                .background(if (value == 0L) Brush.linearGradient(listOf(Violet, Cyan)) else Brush.linearGradient(listOf(Color(value.toULong()), Color(value.toULong()))))
+                                .background(if (value == 0L) Brush.linearGradient(listOf(Violet, Cyan)) else Brush.linearGradient(listOf(Color(value.toInt()), Color(value.toInt()))))
                                 .border(if (selected) 3.dp else 1.dp, if (selected) Color.White else Color.White.copy(alpha = 0.25f), CircleShape))
                             Text(name, color = if (selected) TextHi else TextLo, fontSize = 10.sp)
                         }
