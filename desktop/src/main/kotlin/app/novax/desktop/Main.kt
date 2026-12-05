@@ -10,6 +10,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clip
@@ -40,7 +41,7 @@ import kotlinx.coroutines.withContext
 
 private class DesktopPalette(val name: String, val primary: Color, val secondary: Color, val bg: Color, val surface: Color)
 private val PALETTES = listOf(
-    DesktopPalette("نوا", Color(0xFF7C5CFF), Color(0xFF22D3EE), Color(0xFF080B14), Color(0xFF141A2E)),
+    DesktopPalette("نوا", Color(0xFF7C5CFF), Color(0xFF22D3EE), Color(0xFF080B14), Color(0xFF111626)),
     DesktopPalette("اقیانوس", Color(0xFF3B82F6), Color(0xFF14B8A6), Color(0xFF061018), Color(0xFF0E1B26)),
     DesktopPalette("غروب", Color(0xFFFB923C), Color(0xFFF43F5E), Color(0xFF140A0A), Color(0xFF211214)),
     DesktopPalette("جنگل", Color(0xFF22C55E), Color(0xFFA3E635), Color(0xFF07110C), Color(0xFF0F1D15)),
@@ -260,10 +261,27 @@ private fun DesktopUi(initialFile: String?) {
         surfaceVariant = pal.surface, onSurface = Color(0xFFF1F5FF), onBackground = Color(0xFFF1F5FF),
     )) {
       Surface(Modifier.fillMaxSize(), color = pal.bg) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("NovaX", style = MaterialTheme.typography.headlineLarge)
-            Text("برنامهٔ دسکتاپ • موتورهای Xray، Mihomo، sing-box و WireGuard")
-            TabRow(selectedTabIndex = tab, containerColor = Color.Transparent) {
+        Column(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(pal.primary.copy(alpha = 0.18f), pal.bg))).verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = pal.surface.copy(alpha = 0.96f)),
+            ) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 18.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Box(Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)).background(Brush.linearGradient(listOf(pal.primary, pal.secondary))), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                        Text("N", color = Color.White, style = MaterialTheme.typography.headlineMedium)
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("NovaX", style = MaterialTheme.typography.headlineMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                        Text("اتصال امن و مدیریت کانفیگ‌ها", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF9AA4BF))
+                    }
+                    Surface(shape = RoundedCornerShape(50), color = pal.primary.copy(alpha = 0.16f)) {
+                        Text("Windows", modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp), color = pal.secondary, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+            TabRow(selectedTabIndex = tab, containerColor = pal.surface.copy(alpha = 0.55f), contentColor = pal.secondary) {
                 listOf("اصلی", "اشتراک‌ها", "کانفیگ‌ها", "رایگان", "تنظیمات").forEachIndexed { i, t -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) }) }
             }
             if (tab == 0) {
