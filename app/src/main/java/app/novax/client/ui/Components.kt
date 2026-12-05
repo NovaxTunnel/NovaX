@@ -107,14 +107,14 @@ fun NovaField(
 }
 
 @Composable
-fun NovaChip(text: String, selected: Boolean, onClick: () -> Unit) {
+fun NovaChip(text: String, selected: Boolean, onClick: () -> Unit, customColor: Color? = null) {
     Text(
         text,
         color = if (selected) Color.White else TextLo,
         fontSize = 13.sp, fontWeight = FontWeight.Medium,
         modifier = Modifier
             .clip(RoundedCornerShape(14.dp))
-            .then(if (selected) Modifier.background(Accent) else Modifier.background(Violet.copy(alpha = 0.16f)).border(1.dp, Violet.copy(alpha = 0.40f), RoundedCornerShape(14.dp)))
+            .then(if (selected) Modifier.background(customColor ?: Color.Transparent).let { if (customColor == null) Modifier.background(Accent) else it } else Modifier.background((customColor ?: Violet).copy(alpha = 0.16f)).border(1.dp, (customColor ?: Violet).copy(alpha = 0.40f), RoundedCornerShape(14.dp)))
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
     )
