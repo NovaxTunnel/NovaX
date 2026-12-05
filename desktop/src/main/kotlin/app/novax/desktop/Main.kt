@@ -298,14 +298,16 @@ private fun DesktopUi(initialFile: String?) {
                 if (dialog.file != null) openConfig(File(dialog.directory, dialog.file))
             }) { Text("وارد کردن کانفیگ") }
             Text(config?.absolutePath ?: "فایلی انتخاب نشده است")
-            Card(Modifier.fillMaxWidth()) {
-                Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column {
-                        Text("IP عمومی", style = MaterialTheme.typography.labelMedium)
-                        Text(publicIp, style = MaterialTheme.typography.titleMedium)
-                        if (publicCountry.isNotBlank()) Text(publicCountry, style = MaterialTheme.typography.bodySmall)
+            if (running) {
+                Card(Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column {
+                            Text("IP عمومی", style = MaterialTheme.typography.labelMedium)
+                            Text(publicIp, style = MaterialTheme.typography.titleMedium)
+                            if (publicCountry.isNotBlank()) Text(publicCountry, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Text(publicFlag, style = MaterialTheme.typography.headlineMedium)
                     }
-                    Text(publicFlag, style = MaterialTheme.typography.headlineMedium)
                 }
             }
 
