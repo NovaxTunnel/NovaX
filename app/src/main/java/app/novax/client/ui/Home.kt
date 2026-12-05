@@ -85,7 +85,7 @@ fun HomeScreen(onToggle: () -> Unit, onOpenServers: () -> Unit) {
         }
 
         Spacer(Modifier.height(20.dp))
-        ConnectButton(s, onToggle)
+        ConnectButton(s, onToggle, st.buttonColors["connect"]?.let { Color(it.toULong()) })
         Spacer(Modifier.height(8.dp))
 
         Text(statusText, color = statusColor, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 8, overflow = TextOverflow.Ellipsis)
@@ -197,7 +197,7 @@ private fun StatCard(modifier: Modifier, icon: androidx.compose.ui.graphics.vect
 }
 
 @Composable
-private fun ConnectButton(state: VpnState, onClick: () -> Unit) {
+private fun ConnectButton(state: VpnState, onClick: () -> Unit, customColor: Color?) {
     val on = state is VpnState.Connected
     val busy = state is VpnState.Connecting
     val inf = rememberInfiniteTransition(label = "pulse")
@@ -206,11 +206,11 @@ private fun ConnectButton(state: VpnState, onClick: () -> Unit) {
         animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart),
         label = "p",
     )
-    val color by animateColorAsState(if (on) Mint else if (busy) Amber else Violet, label = "c")
+    val color by animateColorAsState(if (on) Mint else if (busy) Amber else (customColor ?: Violet), label = "c")
     val grad = when {
         on -> listOf(Mint, Cyan)
         busy -> listOf(Amber, Rose)
-        else -> listOf(Violet, Cyan)
+        else -> listOf(customColor ?: Violet, Cyan)
     }
     Box(Modifier.size(270.dp), contentAlignment = Alignment.Center) {
         if (on || busy) {

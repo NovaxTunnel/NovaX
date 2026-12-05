@@ -71,6 +71,42 @@ fun SettingsScreen(onPickApps: () -> Unit) {
                     }
                 }
             }
+            Text("سبک ترکیب رنگ", color = TextLo, fontSize = 12.sp)
+            ChipRow(listOf("تک‌رنگ", "دورنگ", "سه‌رنگ"), st.paletteStyle - 1) { i ->
+                upd { it.copy(paletteStyle = i + 1) }
+            }
+            val buttonSwatches = listOf(
+                "پیش‌فرض" to 0L,
+                "بنفش" to 0xFF7C5CFF.toLong(),
+                "آبی" to 0xFF3B82F6.toLong(),
+                "فیروزه‌ای" to 0xFF14B8A6.toLong(),
+                "سبز" to 0xFF22C55E.toLong(),
+                "نارنجی" to 0xFFFB923C.toLong(),
+                "صورتی" to 0xFFEC4899.toLong(),
+                "قرمز" to 0xFFEF4444.toLong(),
+                "سفید" to 0xFFF1F5FF.toLong(),
+            )
+            listOf(
+                "connect" to "اتصال",
+                "scan_free" to "اسکن کانفیگ رایگان",
+                "free_sub_add" to "افزودن اشتراک رایگان",
+                "refresh_sources" to "به‌روزرسانی منابع",
+            ).forEach { (key, label) ->
+                Text("رنگ دکمه: $label", color = TextLo, fontSize = 12.sp)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    buttonSwatches.forEach { (name, value) ->
+                        val selected = (st.buttonColors[key] ?: 0L) == value
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable {
+                            upd { current -> current.copy(buttonColors = if (value == 0L) current.buttonColors - key else current.buttonColors + (key to value)) }
+                        }) {
+                            Box(Modifier.size(32.dp).clip(CircleShape)
+                                .background(if (value == 0L) Brush.linearGradient(listOf(Violet, Cyan)) else Brush.linearGradient(listOf(Color(value.toULong()), Color(value.toULong()))))
+                                .border(if (selected) 3.dp else 1.dp, if (selected) Color.White else Color.White.copy(alpha = 0.25f), CircleShape))
+                            Text(name, color = if (selected) TextHi else TextLo, fontSize = 10.sp)
+                        }
+                    }
+                }
+            }
             SwitchRow("درخشش پس‌زمینه", "نورهای رنگی پشت صفحه", st.glow) { v -> upd { it.copy(glow = v) } }
         }
 
@@ -118,7 +154,7 @@ fun SettingsScreen(onPickApps: () -> Unit) {
             val modes = listOf(R.string.per_app_off, R.string.per_app_only, R.string.per_app_bypass).map { stringResource(it) }
             ChipRow(modes, st.perAppMode) { i -> upd { it.copy(perAppMode = i) } }
             AnimatedVisibility(st.perAppMode != 0) {
-                NovaChip(stringResource(R.string.choose_apps, st.apps.size), true, onPickApps)
+                NovaChip(stringResource(R.string.choose_apps, st.apps.size), true, onClick = onPickApps)
             }
         }
 
