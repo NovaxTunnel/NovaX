@@ -16,6 +16,7 @@ fun NovaApp(onToggle: () -> Unit) {
     val st by Store.settings.collectAsStateWithLifecycle()
     if (ThemeState.index != st.theme) ThemeState.index = st.theme
     if (ThemeState.glow != st.glow) ThemeState.glow = st.glow
+    if (ThemeState.paletteStyle != st.paletteStyle) ThemeState.paletteStyle = st.paletteStyle
     LaunchedEffect(Unit) { runCatching { Store.autoRefreshFreeSubs() } }
     NovaBackground {
         Column(Modifier.fillMaxSize()) {
