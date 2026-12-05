@@ -85,7 +85,7 @@ fun HomeScreen(onToggle: () -> Unit, onOpenServers: () -> Unit) {
         }
 
         Spacer(Modifier.height(20.dp))
-        ConnectButton(s, onToggle, st.buttonColors["connect"]?.let { Color(it.toULong()) })
+        ConnectButton(s, onToggle, st.buttonColors["connect"]?.let { Color(it.toInt()) })
         Spacer(Modifier.height(8.dp))
 
         Text(statusText, color = statusColor, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 8, overflow = TextOverflow.Ellipsis)
