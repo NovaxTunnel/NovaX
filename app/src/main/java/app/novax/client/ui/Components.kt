@@ -107,7 +107,7 @@ fun NovaField(
 }
 
 @Composable
-fun NovaChip(text: String, selected: Boolean, onClick: () -> Unit, customColor: Color? = null) {
+fun NovaChip(text: String, selected: Boolean, customColor: Color? = null, onClick: () -> Unit) {
     Text(
         text,
         color = if (selected) Color.White else TextLo,
