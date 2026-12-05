@@ -154,7 +154,7 @@ fun SettingsScreen(onPickApps: () -> Unit) {
             val modes = listOf(R.string.per_app_off, R.string.per_app_only, R.string.per_app_bypass).map { stringResource(it) }
             ChipRow(modes, st.perAppMode) { i -> upd { it.copy(perAppMode = i) } }
             AnimatedVisibility(st.perAppMode != 0) {
-                NovaChip(stringResource(R.string.choose_apps, st.apps.size), true, onPickApps)
+                NovaChip(stringResource(R.string.choose_apps, st.apps.size), true, onClick = onPickApps)
             }
         }
 
