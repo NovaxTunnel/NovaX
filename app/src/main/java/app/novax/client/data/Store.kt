@@ -405,6 +405,7 @@ object Store {
         .put("logLevel", logLevel).put("sortByPing", sortByPing).put("autoBest", autoBest).put("realPing", realPing)
         .put("pingUrl", pingUrl).put("autoReconnect", autoReconnect).put("notifSpeed", notifSpeed).put("domesticDns", domesticDns)
         .put("directDomains", directDomains).put("blockDomains", blockDomains).put("theme", theme).put("glow", glow)
+        .put("paletteStyle", paletteStyle).put("buttonColors", JSONObject().apply { buttonColors.forEach { (k, v) -> put(k, v) } })
 
     private fun loadSettings(): AppSettings {
         val j = try { JSONObject(sp.getString("settings", "{}")!!) } catch (e: Exception) { JSONObject() }
@@ -449,6 +450,8 @@ object Store {
             blockDomains = j.optString("blockDomains", d.blockDomains),
             theme = j.optInt("theme", d.theme),
             glow = j.optBoolean("glow", d.glow),
+            paletteStyle = j.optInt("paletteStyle", d.paletteStyle).coerceIn(1, 3),
+            buttonColors = j.optJSONObject("buttonColors")?.let { obj -> buildMap { val keys = obj.keys(); while (keys.hasNext()) { val key = keys.next(); put(key, obj.optLong(key)) } } } ?: emptyMap(),
         )
     }
 }
