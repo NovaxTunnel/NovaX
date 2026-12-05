@@ -71,6 +71,35 @@ fun SettingsScreen(onPickApps: () -> Unit) {
                     }
                 }
             }
+            Text("سبک ترکیب رنگ", color = TextLo, fontSize = 12.sp)
+            ChipRow(listOf("تک‌رنگ", "دورنگ", "سه‌رنگ"), st.paletteStyle - 1) { i ->
+                upd { it.copy(paletteStyle = i + 1) }
+            }
+            Text("رنگ دکمه اتصال", color = TextLo, fontSize = 12.sp)
+            val buttonSwatches = listOf(
+                "پیش‌فرض" to 0L,
+                "بنفش" to 0xFF7C5CFF.toLong(),
+                "آبی" to 0xFF3B82F6.toLong(),
+                "فیروزه‌ای" to 0xFF14B8A6.toLong(),
+                "سبز" to 0xFF22C55E.toLong(),
+                "نارنجی" to 0xFFFB923C.toLong(),
+                "صورتی" to 0xFFEC4899.toLong(),
+                "قرمز" to 0xFFEF4444.toLong(),
+                "سفید" to 0xFFF1F5FF.toLong(),
+            )
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                buttonSwatches.forEach { (name, value) ->
+                    val selected = (st.buttonColors["connect"] ?: 0L) == value
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable {
+                        upd { current -> current.copy(buttonColors = if (value == 0L) current.buttonColors - "connect" else current.buttonColors + ("connect" to value)) }
+                    }) {
+                        Box(Modifier.size(34.dp).clip(CircleShape)
+                            .background(if (value == 0L) Brush.linearGradient(listOf(Violet, Cyan)) else Brush.linearGradient(listOf(Color(value.toULong()), Color(value.toULong()))))
+                            .border(if (selected) 3.dp else 1.dp, if (selected) Color.White else Color.White.copy(alpha = 0.25f), CircleShape))
+                        Text(name, color = if (selected) TextHi else TextLo, fontSize = 10.sp)
+                    }
+                }
+            }
             SwitchRow("درخشش پس‌زمینه", "نورهای رنگی پشت صفحه", st.glow) { v -> upd { it.copy(glow = v) } }
         }
 
