@@ -72,14 +72,16 @@ object LinkParser {
         val proxies = root["proxies"] as? List<*>
         val groups = root["proxy-groups"] as? List<*>
         val providers = root["proxy-providers"] as? Map<*, *>
+        val ruleProviders = root["rule-providers"] as? Map<*, *>
         val hasInlineNodes = !proxies.isNullOrEmpty()
         val hasProviders = !providers.isNullOrEmpty()
+        val hasRuleProviders = !ruleProviders.isNullOrEmpty()
         val hasGroups = !groups.isNullOrEmpty()
         val hasRules = (root["rules"] as? List<*>)?.isNotEmpty() == true
-        val hasRouting = hasGroups || hasRules || hasProviders
+        val hasRouting = hasGroups || hasRules || hasProviders || hasRuleProviders
         // Preserve routing-only documents too: some subscriptions reference remote
         // providers or groups without an inline proxies list.
-        if (!(hasInlineNodes || hasProviders || hasGroups || hasRules) ||
+        if (!(hasInlineNodes || hasProviders || hasRuleProviders || hasGroups || hasRules) ||
             (!hasRouting && !allowProxyListOnly)) return null
         Profile(
             id = UUID.randomUUID().toString(),
