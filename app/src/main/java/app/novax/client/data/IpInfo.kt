@@ -36,7 +36,12 @@ object IpInfo {
     /** connected=false: direct lookup = the user's real IP. connected=true: lookup through the tunnel. */
     suspend fun refresh(connected: Boolean) = withContext(Dispatchers.IO) {
         if (!connected) {
-            query(null)?.let { real.value = it; current.value = it }
+            current.value = null
+            val direct = query(null)
+            if (direct != null) {
+                real.value = direct
+                current.value = direct
+            }
             return@withContext
         }
         current.value = null
