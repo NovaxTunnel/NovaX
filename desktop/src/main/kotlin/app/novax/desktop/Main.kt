@@ -706,7 +706,9 @@ private fun mihomoYamlText(file: File): String {
         val root = Yaml().load<Any>(text) as? Map<*, *> ?: return@runCatching false
         (root["proxies"] as? List<*>)?.isNotEmpty() == true ||
             (root["proxy-providers"] as? Map<*, *>)?.isNotEmpty() == true ||
-            (root["proxy-groups"] as? List<*>)?.isNotEmpty() == true
+            (root["proxy-groups"] as? List<*>)?.isNotEmpty() == true ||
+            (root["rules"] as? List<*>)?.isNotEmpty() == true ||
+            (root["rule-providers"] as? Map<*, *>)?.isNotEmpty() == true
     }.getOrDefault(false)
     if (isMihomoProfile(original)) return original
     val compact = original.filterNot(Char::isWhitespace)
@@ -1316,7 +1318,7 @@ internal object DesktopSubscriptionStore {
             if (text.isEmpty()) return false
             if (text.startsWith("{") || text.startsWith("[")) return true
             if (text.contains("[Interface]", true) && text.contains("[Peer]", true)) return true
-            if (Regex("(?im)^\\s*(proxies|proxy-groups|proxy-providers|outbounds|endpoints|mixed-port|port)\\s*:").containsMatchIn(text)) return true
+            if (Regex("(?im)^\\s*(proxies|proxy-groups|proxy-providers|rules|rule-providers|outbounds|endpoints|mixed-port|port|dns|tun)\\s*:").containsMatchIn(text)) return true
             if (Regex("(?i)(vless|vmess|trojan|ss|hysteria2|tuic|anytls|socks|https?)://").containsMatchIn(text)) return true
             return false
         }
@@ -1335,12 +1337,13 @@ internal object DesktopSubscriptionStore {
         val yamlRoot = runCatching { org.yaml.snakeyaml.Yaml().load<Any>(body) as? Map<*, *> }.getOrNull()
         if (yamlRoot != null && (yamlRoot["proxies"] is List<*> ||
                 yamlRoot["proxy-providers"] is Map<*, *> || yamlRoot["proxy-groups"] is List<*> ||
-                yamlRoot["rules"] is List<*>)) {
+                yamlRoot["rules"] is List<*> || yamlRoot["rule-providers"] is Map<*, *>)) {
             val proxies = (yamlRoot["proxies"] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()
             val converted = proxies.mapNotNull { clashProxyToSingBoxNode(it) }
             val hasComplexRouting = (yamlRoot["proxy-groups"] as? List<*>)?.isNotEmpty() == true ||
                 (yamlRoot["rules"] as? List<*>)?.isNotEmpty() == true ||
                 (yamlRoot["proxy-providers"] as? Map<*, *>)?.isNotEmpty() == true ||
+                (yamlRoot["rule-providers"] as? Map<*, *>)?.isNotEmpty() == true ||
                 converted.size < proxies.size
             val full = if (converted.isEmpty() || hasComplexRouting) listOf(
                 DesktopNode(java.util.UUID.randomUUID().toString(),
