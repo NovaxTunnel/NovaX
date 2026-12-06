@@ -1334,7 +1334,8 @@ internal object DesktopSubscriptionStore {
     private fun parseNodes(body: String): List<DesktopNode> {
         val yamlRoot = runCatching { org.yaml.snakeyaml.Yaml().load<Any>(body) as? Map<*, *> }.getOrNull()
         if (yamlRoot != null && (yamlRoot["proxies"] is List<*> ||
-                yamlRoot["proxy-providers"] is Map<*, *> || yamlRoot["proxy-groups"] is List<*>)) {
+                yamlRoot["proxy-providers"] is Map<*, *> || yamlRoot["proxy-groups"] is List<*> ||
+                yamlRoot["rules"] is List<*>)) {
             val proxies = (yamlRoot["proxies"] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()
             val converted = proxies.mapNotNull { clashProxyToSingBoxNode(it) }
             val hasComplexRouting = (yamlRoot["proxy-groups"] as? List<*>)?.isNotEmpty() == true ||
