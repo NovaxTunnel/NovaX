@@ -287,7 +287,7 @@ object Store {
                 throw IOException("HTTP $status")
             }
             if (body.isBlank()) throw IOException("سرور پاسخ خالی برگرداند (HTTP $status)")
-            return body.removePrefix("\\uFEFF")
+            return body.removePrefix("\uFEFF")
         } finally {
             c.disconnect()
         }
