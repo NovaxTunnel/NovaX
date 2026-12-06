@@ -418,6 +418,7 @@ private fun DesktopUi(initialFile: String?) {
                                     val added = DesktopSubscriptionStore.addSubscription(subscriptions, subName, subUrl.trim())
                                     subscriptions = added.first
                                     chooseSubscription(added.second.id)
+                                    serverSection = 1
                                     subDialog = false
                                     refreshDesktopSubscription(added.second)
                                 }
@@ -645,10 +646,10 @@ private fun DesktopUi(initialFile: String?) {
                 }
             }
         }
+  DesktopBottomBar(tab, pal.primary) { tab = it }
       }
     }
 }
-  DesktopBottomBar(tab, pal.primary) { tab = it }
 }
 
 @Composable
