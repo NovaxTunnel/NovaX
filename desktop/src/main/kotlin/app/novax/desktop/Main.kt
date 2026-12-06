@@ -37,6 +37,7 @@ import java.net.HttpURLConnection
 import java.net.ServerSocket
 import java.net.URL
 import org.json.JSONObject
+import app.novax.client.core.fmtBytes
 import java.net.Socket
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -293,10 +294,10 @@ private fun DesktopUi(initialFile: String?) {
                     val seconds = elapsed % 60
                     Text("%02d:%02d:%02d".format(hours, minutes, seconds), color = Color(0xFF8B93AD))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        GlassCard { Text("دانلود", color = Color(0xFF22D3EE)); Text(fmtBytes(trafficTotal.second)); Text("↓ \${fmtBytes(trafficSpeed.second)}/s", color = Color(0xFF22D3EE)) }
-                        GlassCard { Text("آپلود", color = Color(0xFF7C5CFF)); Text(fmtBytes(trafficTotal.first)); Text("↑ \${fmtBytes(trafficSpeed.first)}/s", color = Color(0xFF7C5CFF)) }
+                        GlassCard { Text("دانلود", color = Color(0xFF22D3EE)); Text(fmtBytes(trafficTotal.second)); Text("↓ ${fmtBytes(trafficSpeed.second)}/s", color = Color(0xFF22D3EE)) }
+                        GlassCard { Text("آپلود", color = Color(0xFF7C5CFF)); Text(fmtBytes(trafficTotal.first)); Text("↑ ${fmtBytes(trafficSpeed.first)}/s", color = Color(0xFF7C5CFF)) }
                     }
-                    Text("مجموع ترافیک نشست: \${fmtBytes(trafficTotal.first + trafficTotal.second)}", color = Color(0xFF8B93AD), style = MaterialTheme.typography.bodySmall)
+                    Text("مجموع ترافیک نشست: ${fmtBytes(trafficTotal.first + trafficTotal.second)}", color = Color(0xFF8B93AD), style = MaterialTheme.typography.bodySmall)
                     if (engine == Engine.XRAY || engine == Engine.WIREGUARD) Text("آمار ترافیک این هسته در نسخه ویندوز از API آن در دسترس نیست.", color = Color(0xFFFBBF24), style = MaterialTheme.typography.bodySmall)
                 }
                 val c = ip
