@@ -46,6 +46,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
+private fun safeYaml() = Yaml(org.yaml.snakeyaml.constructor.SafeConstructor(org.yaml.snakeyaml.LoaderOptions()))
+
 private class DesktopPalette(val name: String, val primary: Color, val secondary: Color, val bg: Color, val surface: Color)
 private val PALETTES = listOf(
     DesktopPalette("نوا", Color(0xFF7C5CFF), Color(0xFF22D3EE), Color(0xFF080B14), Color(0xFF111626)),
@@ -74,7 +76,7 @@ private fun localProxyFor(engine: Engine, file: File, fallbackPort: Int): java.n
     when (engine) {
         Engine.WIREGUARD -> java.net.Proxy(java.net.Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", fallbackPort))
         Engine.CLASH -> {
-            val root = Yaml().load<Any>(mihomoYamlText(file)) as? Map<*, *> ?: emptyMap<Any, Any>()
+            val root = safeYaml().load<Any>(mihomoYamlText(file)) as? Map<*, *> ?: emptyMap<Any, Any>()
             proxy(java.net.Proxy.Type.HTTP, root["mixed-port"] ?: root["port"])
                 ?: proxy(java.net.Proxy.Type.SOCKS, root["socks-port"])
                 ?: java.net.Proxy(java.net.Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", fallbackPort))
@@ -617,7 +619,7 @@ private fun DesktopUi(initialFile: String?) {
 private fun mihomoYamlText(file: File): String {
     val original = file.readText().removePrefix("\uFEFF").trim()
     fun isMihomoProfile(text: String): Boolean = runCatching {
-        val root = Yaml().load<Any>(text) as? Map<*, *> ?: return@runCatching false
+        val root = safeYaml().load<Any>(text) as? Map<*, *> ?: return@runCatching false
         (root["proxies"] as? List<*>)?.isNotEmpty() == true ||
             (root["proxy-providers"] as? Map<*, *>)?.isNotEmpty() == true ||
             (root["proxy-groups"] as? List<*>)?.isNotEmpty() == true
@@ -647,7 +649,7 @@ private fun extractEndpoint(file: File, engine: Engine): Pair<String, Int> {
         error("هیچ سرور قابل تستی در کانفیگ پیدا نشد")
     }
     val source = if (engine == Engine.CLASH) mihomoYamlText(file) else file.readText()
-    val root = Yaml().load<Any>(source) as? Map<*, *>
+    val root = safeYaml().load<Any>(source) as? Map<*, *>
         ?: error("ساختار کانفیگ قابل خواندن نیست")
     val candidates: List<*> = when (engine) {
         Engine.CLASH -> root["proxies"] as? List<*> ?: emptyList<Any>()
@@ -779,7 +781,7 @@ private fun wireGuardXrayConfig(text: String, port: Int): String {
 }
 
 private fun loadJsonMap(text: String): Map<String, Any?> {
-    val root = Yaml().load<Any>(text.removePrefix("\uFEFF")) as? Map<*, *> ?: error("JSON معتبر نیست")
+    val root = safeYaml().load<Any>(text.removePrefix("\uFEFF")) as? Map<*, *> ?: error("JSON معتبر نیست")
     return root.entries.associate { it.key.toString() to it.value }
 }
 
@@ -1002,7 +1004,7 @@ internal class CoreRunner {
         when (engine) {
             Engine.CLASH -> {
                 @Suppress("UNCHECKED_CAST")
-                val root = Yaml().load<MutableMap<String, Any?>>(mihomoYamlText(config))
+                val root = safeYaml().load<MutableMap<String, Any?>>(mihomoYamlText(config))
                 if (root["mixed-port"] == null && root["port"] == null && root["socks-port"] == null) {
                     root["mixed-port"] = port
                 }
@@ -1255,7 +1257,7 @@ internal object DesktopSubscriptionStore {
     }
 
     private fun parseNodes(body: String): List<DesktopNode> {
-        val yamlRoot = runCatching { org.yaml.snakeyaml.Yaml().load<Any>(body) as? Map<*, *> }.getOrNull()
+        val yamlRoot = runCatching { safeYaml().load<Any>(body) as? Map<*, *> }.getOrNull()
         val isMihomoProfile = yamlRoot != null && (
             (yamlRoot["proxies"] as? List<*>)?.isNotEmpty() == true ||
             (yamlRoot["proxy-providers"] as? Map<*, *>)?.isNotEmpty() == true ||
@@ -1274,7 +1276,7 @@ internal object DesktopSubscriptionStore {
         }
         val name = if (ext == "yaml") "اشتراک کامل Mihomo" else if (ext == "conf") "WireGuard" else "کانفیگ JSON"
         val (host, port) = runCatching {
-            val root = org.yaml.snakeyaml.Yaml().load<Any>(body) as? Map<*, *> ?: emptyMap<Any, Any>()
+            val root = safeYaml().load<Any>(body) as? Map<*, *> ?: emptyMap<Any, Any>()
             val outs = root["outbounds"] as? List<*> ?: emptyList<Any>()
             val out = outs.filterIsInstance<Map<*, *>>().firstOrNull()
             (out?.get("server")?.toString() ?: "کانفیگ") to ((out?.get("server_port") as? Number)?.toInt() ?: 0)
@@ -1291,7 +1293,7 @@ internal object DesktopSubscriptionStore {
             "vmess" -> {
                 val raw = link.substringAfter("://").substringBefore('#')
                 val decoded = String(Base64.getMimeDecoder().decode(raw.filterNot(Char::isWhitespace)), Charsets.UTF_8)
-                val m = org.yaml.snakeyaml.Yaml().load<Any>(decoded) as Map<*, *>
+                val m = safeYaml().load<Any>(decoded) as Map<*, *>
                 host = m["add"]?.toString().orEmpty()
                 port = m["port"]?.toString()?.toIntOrNull() ?: 443
                 name = m["ps"]?.toString().orEmpty()
@@ -1345,7 +1347,7 @@ internal object DesktopSubscriptionStore {
         var network = "tcp"; var security = "none"; var sni = ""; var wsHost = ""; var path = ""; var service = ""; var flow = ""; var fp = "chrome"; var pbk = ""; var sid = ""; var spx = ""; var alpn = ""; var mode = ""; var allowInsecure = false
         if (scheme == "vmess") {
             val decoded = String(Base64.getMimeDecoder().decode(link.substringAfter("://").substringBefore('#').filterNot(Char::isWhitespace)), Charsets.UTF_8)
-            val m = org.yaml.snakeyaml.Yaml().load<Any>(decoded) as Map<*, *>
+            val m = safeYaml().load<Any>(decoded) as Map<*, *>
             host = m["add"]?.toString().orEmpty(); port = m["port"]?.toString()?.toIntOrNull() ?: 443
             user = m["id"]?.toString().orEmpty(); name = m["ps"]?.toString().orEmpty()
             network = m["net"]?.toString()?.ifBlank { "tcp" } ?: "tcp"
