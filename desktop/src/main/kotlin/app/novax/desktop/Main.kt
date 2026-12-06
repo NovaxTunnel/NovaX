@@ -48,6 +48,19 @@ private val PALETTES = listOf(
     DesktopPalette("آمولد", Color(0xFF8B5CF6), Color(0xFF06B6D4), Color(0xFF000000), Color(0xFF0B0B0F)),
 )
 private val themeFile get() = File(System.getProperty("user.home"), ".novax/theme.txt")
+private val desktopPrefsFile get() = File(System.getProperty("user.home"), ".novax/desktop.properties")
+private fun loadDesktopFlag(key: String, default: Boolean): Boolean = runCatching {
+    val p = java.util.Properties()
+    desktopPrefsFile.inputStream().use(p::load)
+    p.getProperty(key)?.toBooleanStrictOrNull() ?: default
+}.getOrDefault(default)
+private fun saveDesktopFlag(key: String, value: Boolean) { runCatching {
+    val p = java.util.Properties()
+    if (desktopPrefsFile.isFile) desktopPrefsFile.inputStream().use(p::load)
+    p.setProperty(key, value.toString())
+    desktopPrefsFile.parentFile.mkdirs()
+    desktopPrefsFile.outputStream().use { p.store(it, "NovaX desktop settings") }
+} }
 private fun loadTheme(): Int = runCatching { themeFile.readText().trim().toInt() }.getOrDefault(0).coerceIn(0, PALETTES.lastIndex)
 private fun saveTheme(i: Int) { runCatching { themeFile.parentFile.mkdirs(); themeFile.writeText(i.toString()) } }
 
@@ -68,8 +81,11 @@ private fun DesktopUi(initialFile: String?) {
     var config by remember { mutableStateOf<File?>(null) }
     var status by remember { mutableStateOf("یک فایل کانفیگ انتخاب کنید.") }
     var running by remember { mutableStateOf(false) }
+    var connecting by remember { mutableStateOf(false) }
     var tun by remember { mutableStateOf(false) }
     var systemProxy by remember { mutableStateOf(false) }
+    var autoReconnect by remember { mutableStateOf(loadDesktopFlag("autoReconnect", true)) }
+    var bypassIran by remember { mutableStateOf(loadDesktopFlag("bypassIran", false)) }
     var port by remember { mutableStateOf("7890") }
     var pingBusy by remember { mutableStateOf(false) }
     var pingStatus by remember { mutableStateOf("") }
@@ -96,23 +112,61 @@ private fun DesktopUi(initialFile: String?) {
     var showMore by remember { mutableStateOf(60) }
     fun reloadLinks() { links.clear(); links.addAll(LinkStore.load()); subs.clear(); subs.addAll(LinkStore.subs()) }
     fun connect() {
-        try {
-            val cfg = config ?: error("کانفیگی انتخاب نشده")
-            runner.start(engine, cfg, tun, port.toIntOrNull()?.takeIf { it in 1..65535 } ?: error("پورت نامعتبر است"))
-            if (systemProxy) runner.enableSystemProxy(port.toIntOrNull() ?: error("پورت نامعتبر است"))
-            running = true
-            status = "متصل شد"
-        } catch (e: Exception) { runner.stop(); running = false; status = "اجرا ناموفق: ${e.message}" }
+        if (connecting || running) return
+        val cfg = config ?: run { status = "کانفیگی انتخاب نشده"; return }
+        connecting = true
+        status = "در حال اتصال…"
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    runner.start(engine, cfg, tun, port.toIntOrNull()?.takeIf { it in 1..65535 } ?: error("پورت نامعتبر است"), bypassIran)
+                    if (systemProxy) runner.enableSystemProxy(port.toIntOrNull() ?: error("پورت نامعتبر است"))
+                }
+                running = true
+                status = "متصل شد"
+            } catch (e: Exception) {
+                withContext(Dispatchers.IO) { runner.stop() }
+                running = false
+                status = "اجرا ناموفق: ${e.message}"
+            } finally { connecting = false }
+        }
     }
-    fun disconnect() { runner.stop(); running = false; status = "قطع شد" }
+    fun disconnect() {
+        if (connecting) return
+        connecting = true
+        scope.launch {
+            withContext(Dispatchers.IO) { runner.stop() }
+            running = false
+            connecting = false
+            status = "قطع شد"
+        }
+    }
     fun addServer(f: File) { if (servers.none { it.absolutePath == f.absolutePath }) { servers.add(f); saveServers(servers) } }
-    /** Switching config while connected reconnects automatically. */
+    /** Switching config while connected reconnects only after the previous core has fully stopped. */
     fun selectServer(f: File) {
-        val was = running
-        if (was) disconnect()
-        openConfig(f)
-        if (config?.absolutePath == f.absolutePath) addServer(f)
-        if (was) connect()
+        scope.launch {
+            val was = running
+            connecting = true
+            try {
+                if (was) withContext(Dispatchers.IO) { runner.stop() }
+                running = false
+                openConfig(f)
+                if (config?.absolutePath == f.absolutePath) addServer(f)
+                if (was && config?.absolutePath == f.absolutePath) {
+                    val cfg = config ?: error("کانفیگی انتخاب نشده")
+                    withContext(Dispatchers.IO) {
+                        runner.start(engine, cfg, tun, port.toIntOrNull()?.takeIf { it in 1..65535 } ?: error("پورت نامعتبر است"), bypassIran)
+                        if (systemProxy) runner.enableSystemProxy(port.toIntOrNull() ?: error("پورت نامعتبر است"))
+                    }
+                    running = true
+                    status = "متصل شد"
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.IO) { runner.stop() }
+                running = false
+                status = "تعویض سرور ناموفق: ${e.message}"
+            } finally { connecting = false }
+        }
     }
     fun selectProfile(p: app.novax.client.core.Profile) {
         try {
@@ -155,9 +209,9 @@ private fun DesktopUi(initialFile: String?) {
                 Spacer(Modifier.height(8.dp))
                 Box(Modifier.align(androidx.compose.ui.Alignment.CenterHorizontally).size(170.dp).clip(CircleShape)
                     .background(if (running) Brush.linearGradient(listOf(Color(0xFF22C55E), Color(0xFF34D399))) else Brush.linearGradient(listOf(pal.primary, pal.secondary)))
-                    .clickable(enabled = config != null) { if (running) disconnect() else connect() },
+                    .clickable(enabled = config != null && !connecting) { if (running) disconnect() else connect() },
                     contentAlignment = androidx.compose.ui.Alignment.Center) {
-                    Text(if (running) "قطع" else "اتصال", color = Color.White, style = MaterialTheme.typography.headlineSmall)
+                    Text(if (connecting) "..." else if (running) "قطع" else "اتصال", color = Color.White, style = MaterialTheme.typography.headlineSmall)
                 }
                 Text(if (running) "متصل" else status, color = if (running) Color(0xFF34D399) else Color(0xFF8B93AD), modifier = Modifier.align(androidx.compose.ui.Alignment.CenterHorizontally))
                 val c = ip
@@ -388,11 +442,26 @@ private fun DesktopUi(initialFile: String?) {
                 OutlinedTextField(port, { port = it.filter(Char::isDigit).take(5) }, modifier = Modifier.width(110.dp), singleLine = true)
             }
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Checkbox(checked = systemProxy, onCheckedChange = { systemProxy = it }, enabled = !running)
+                Checkbox(checked = systemProxy, onCheckedChange = { systemProxy = it }, enabled = !running && !connecting)
                 Text("استفاده از پراکسی سیستم Windows")
             }
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Checkbox(checked = tun, onCheckedChange = { v -> tun = v; links.firstOrNull { it.second.link == selLink }?.let { selectProfile(it.second) } }, enabled = true)
+                Checkbox(checked = autoReconnect, onCheckedChange = {
+                    autoReconnect = it
+                    saveDesktopFlag("autoReconnect", it)
+                })
+                Text("اتصال مجدد خودکار پس از توقف ناخواسته هسته")
+            }
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Checkbox(checked = bypassIran, onCheckedChange = {
+                    bypassIran = it
+                    saveDesktopFlag("bypassIran", it)
+                    status = if (running) "برای اعمال عبور مستقیم ایران، اتصال را یک‌بار قطع و وصل کنید." else "عبور مستقیم ایران ذخیره شد."
+                }, enabled = !running && !connecting)
+                Text("عبور مستقیم ایران (در هسته‌های پشتیبانی‌شده)")
+            }
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Checkbox(checked = tun, onCheckedChange = { v -> tun = v; links.firstOrNull { it.second.link == selLink }?.let { selectProfile(it.second) } }, enabled = !connecting)
                 Text("حالت TUN: کل ترافیک کامپیوتر از VPN رد می‌شود (با sing-box؛ نیاز به Run as administrator)")
             }
             Text("برای TUN باید برنامه را با Run as administrator اجرا کنید. در حالت TUN، ورودی tun در نسخهٔ کاری کانفیگ Mihomo یا sing-box فعال می‌شود. WireGuard با Xray اجرا می‌شود و فقط پراکسی محلی HTTP (پورت بالا) و SOCKS (پورت بعدی) می‌سازد.", style = MaterialTheme.typography.bodySmall)
@@ -645,6 +714,17 @@ private fun detectEngine(file: File): Engine? = runCatching {
     }
 }.getOrNull()
 
+
+private fun applyMihomoIranDirect(root: MutableMap<String, Any?>) {
+    @Suppress("UNCHECKED_CAST")
+    val rules = (root["rules"] as? MutableList<Any?>) ?: mutableListOf<Any?>().also { root["rules"] = it }
+    val additions = listOf("DOMAIN-SUFFIX,ir,DIRECT", "GEOIP,IR,DIRECT,no-resolve")
+    val existing = rules.map { it.toString().trim().uppercase() }.toSet()
+    val insertAt = rules.indexOfFirst { it.toString().trim().startsWith("MATCH,", true) || it.toString().trim().startsWith("FINAL,", true) }
+        .let { if (it < 0) rules.size else it }
+    additions.filterNot { it.uppercase() in existing }.asReversed().forEach { rules.add(insertAt, it) }
+}
+
 /** sing-box config: keep the user's file, add a local mixed inbound (and a TUN inbound when asked). */
 private fun singBoxConfigText(file: File, tun: Boolean, port: Int): String {
     val root = LinkedHashMap(loadJsonMap(file.readText()))
@@ -727,7 +807,9 @@ private class CoreRunner {
         }
     }
 
-    fun start(engine: Engine, config: File, tun: Boolean, port: Int) {
+    fun isAlive(): Boolean = process?.isAlive == true
+
+    fun start(engine: Engine, config: File, tun: Boolean, port: Int, bypassIran: Boolean = false) {
         check(process?.isAlive != true) { "یک هسته از قبل فعال است" }
         require(!tun || engine == Engine.CLASH || engine == Engine.SINGBOX) { "TUN فقط توسط Mihomo و sing-box پشتیبانی می‌شود" }
         val binary = installBundledCore(engine)
@@ -747,9 +829,15 @@ private class CoreRunner {
                 tunConfig.putIfAbsent("stack", "system")
                 tunConfig.putIfAbsent("auto-route", true)
                 tunConfig.putIfAbsent("strict-route", true)
+                if (bypassIran) applyMihomoIranDirect(root)
                 target.writeText(Yaml().dump(root))
                 check(isAdministrator()) { "حالت TUN به دسترسی مدیر (Administrator) نیاز دارد. روی NovaX راست‌کلیک کن و «Run as administrator» را بزن، یا کلید حالت TUN را خاموش کن." }
-            } else target.writeText(mihomoYamlText(config))
+            } else {
+                @Suppress("UNCHECKED_CAST")
+                val root = Yaml().load<MutableMap<String, Any?>>(mihomoYamlText(config))
+                if (bypassIran) applyMihomoIranDirect(root)
+                target.writeText(Yaml().dump(root))
+            }
             Engine.XRAY -> Files.copy(config.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
             Engine.SINGBOX -> {
                 target.writeText(singBoxConfigText(config, tun, port))
