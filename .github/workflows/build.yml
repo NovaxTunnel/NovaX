@@ -7,7 +7,7 @@ on:
     branches: [main, master]
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: novax-release-${{ github.ref }}
   cancel-in-progress: true
@@ -45,7 +45,7 @@ jobs:
           from pathlib import Path
 
           assets = {a["name"]: a["browser_download_url"] for a in json.load(open("mihomo-release.json"))["assets"]}
-          PINNED = {"arm64-v8a": "", "armeabi-v7a": "", "x86_64": ""}
+          PINNED = {"arm64-v8a": "48a71fc6a68e2909587176e0ab7185d8f2fac298fa96ccdacf30ea86ab2359b5", "armeabi-v7a": "a4959825f5af98f5a60c7b6ab0d23e766d647d17795315e3ac57b5b5bed918e7", "x86_64": "99ce9a0226e12c718e749436d7ae0f35300b6e19f757edd09994efd1eab5d2ff"}
           wanted = {"arm64-v8a": "android-arm64", "armeabi-v7a": "android-arm", "x86_64": "android-amd64"}
           for abi, token in wanted.items():
               names = sorted((n for n in assets if token in n and n.endswith(".gz") and "-go1" not in n), key=len)
@@ -71,7 +71,7 @@ jobs:
       - name: Download official sing-box Android executables
         env:
           GH_TOKEN: ${{ github.token }}
-          SINGBOX_TAG: ""
+          SINGBOX_TAG: "v1.14.8"
         run: |
           set -euo pipefail
           if [ -n "$SINGBOX_TAG" ]; then
@@ -87,7 +87,7 @@ jobs:
           rel = json.load(open("singbox-release.json"))
           print("sing-box release:", rel["tag_name"])
           assets = {a["name"]: a["browser_download_url"] for a in rel["assets"]}
-          PINNED = {"arm64-v8a": "", "armeabi-v7a": "", "x86_64": ""}
+          PINNED = {"arm64-v8a": "47d84ce9f844539fba50d7a7c2560dc3dd32b6ef917aff11e03e62a82f31ffeb", "armeabi-v7a": "c481fd49aed3a3c5c0f10ec1d5c2149a5f304bb21b372d3846870db795447a34", "x86_64": "01537721a05d8e96d1b1db9b5891911dd43cf3ba4612d5658d1e1932af37b72a"}
           wanted = {"arm64-v8a": "android-arm64", "armeabi-v7a": "android-arm", "x86_64": "android-amd64"}
           for abi, token in wanted.items():
               names = sorted((n for n in assets if token in n and n.endswith(".tar.gz") and "legacy" not in n), key=len)
@@ -226,8 +226,8 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          SINGBOX_TAG: ""
-          SINGBOX_SHA256: ""
+          SINGBOX_TAG: "v1.14.8"
+          SINGBOX_SHA256: "2d92eebbfe43cba7830eabac506309a97bf7ba6b2e8ba54543dc49baf3fb84f6"
         run: |
           $ErrorActionPreference = "Stop"
           $coreDir = Join-Path $PWD "desktop/src/main/resources/cores"
@@ -280,6 +280,8 @@ jobs:
     if: github.event_name != 'pull_request'
     needs: [android, windows]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
