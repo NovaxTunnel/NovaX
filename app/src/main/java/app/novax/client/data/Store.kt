@@ -261,8 +261,7 @@ object Store {
         val body = fetch(sub.url)
         val parsed = LinkParser.parseAny(body).map { it.copy(subId = sub.id) }
         if (parsed.isEmpty()) {
-            val preview = body.trim().replace(Regex("\\s+"), " ").take(180)
-            throw IOException("پاسخ دریافت شد، اما فرمت اشتراک قابل‌شناسایی نیست" + if (preview.isBlank()) "" else ": $preview")
+            throw IOException("پاسخ سرور دریافت شد، اما فرمت اشتراک قابل‌شناسایی نیست (YAML/JSON یا لینک‌های پشتیبانی‌نشده)")
         }
         val oldLink = selectedProfile()?.link
         profiles.value = profiles.value.filter { it.subId != sub.id } + parsed
@@ -285,8 +284,7 @@ object Store {
             val stream = if (status in 200..299) c.inputStream else c.errorStream
             val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             if (status !in 200..299) {
-                val detail = body.trim().replace(Regex("\\s+"), " ").take(180)
-                throw IOException("HTTP $status" + if (detail.isBlank()) "" else ": $detail")
+                throw IOException("HTTP $status")
             }
             if (body.isBlank()) throw IOException("سرور پاسخ خالی برگرداند (HTTP $status)")
             return body.removePrefix("\\uFEFF")
