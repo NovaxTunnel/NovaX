@@ -1183,13 +1183,18 @@ internal object DesktopSubscriptionStore {
 
     fun refresh(sub: DesktopSubscription): List<DesktopNode> {
         val connection = java.net.URL(sub.url).openConnection() as java.net.HttpURLConnection
-        connection.connectTimeout = 8_000
-        connection.readTimeout = 15_000
-        connection.setRequestProperty("User-Agent", "NovaX/1.0")
+        connection.connectTimeout = 15_000
+        connection.readTimeout = 25_000
+        connection.instanceFollowRedirects = true
+        connection.requestMethod = "GET"
+        connection.setRequestProperty("User-Agent", "NovaX/1.1.343")
+        connection.setRequestProperty("Accept", "application/yaml, text/yaml, application/x-yaml, text/plain, application/json, */*")
+        connection.setRequestProperty("Cache-Control", "no-cache")
         val bytes = try {
-            require(connection.responseCode in 200..299) { "سرور اشتراک پاسخ معتبر نداد: " + connection.responseCode }
-            connection.inputStream.use { input ->
-                val out = java.io.ByteArrayOutputStream()
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val out = java.io.ByteArrayOutputStream()
+            stream?.use { input ->
                 val buffer = ByteArray(16_384)
                 var total = 0
                 while (true) {
@@ -1199,36 +1204,66 @@ internal object DesktopSubscriptionStore {
                     require(total <= 8_000_000) { "اشتراک بیش از حد بزرگ است" }
                     out.write(buffer, 0, n)
                 }
-                out.toByteArray()
             }
+            require(code in 200..299) { "دریافت اشتراک ناموفق بود (HTTP " + code + ")" }
+            out.toByteArray()
         } finally { connection.disconnect() }
-        var body = bytes.toString(Charsets.UTF_8).trim().removePrefix("\uFEFF")
-        if (!body.contains("://")) {
-            val compact = body.filterNot(Char::isWhitespace)
-            body = runCatching { String(Base64.getMimeDecoder().decode(compact), Charsets.UTF_8).trim() }
-                .recoverCatching { String(Base64.getUrlDecoder().decode(compact), Charsets.UTF_8).trim() }
-                .getOrDefault(body)
+        val raw = bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF").trim()
+        require(raw.isNotBlank()) { "سرور اشتراک پاسخ خالی برگرداند" }
+        val lower = raw.lowercase()
+        require(!lower.startsWith("<!doctype html") && !lower.startsWith("<html")) {
+            "سرور به‌جای محتوای اشتراک، صفحهٔ HTML برگرداند"
         }
-        val parsed = parseNodes(body).distinctBy { it.raw }
-        require(parsed.isNotEmpty()) { "هیچ کانفیگ قابل پشتیبانی در اشتراک پیدا نشد" }
-        val previous = loadNodes(sub.id).associateBy { it.raw }
-        val nodes = parsed.map { fresh -> previous[fresh.raw]?.let { fresh.copy(id = it.id) } ?: fresh }
+        val body = decodeSubscriptionBody(raw)
+        val parsed = parseNodes(body).distinctBy { it.kind + "\u0000" + it.raw }
+        require(parsed.isNotEmpty()) { "هیچ کانفیگ YAML، JSON یا لینک پشتیبانی‌شده‌ای در اشتراک پیدا نشد" }
+        val previous = loadNodes(sub.id).associateBy { it.kind + "\u0000" + it.raw }
+        val nodes = parsed.map { fresh -> previous[fresh.kind + "\u0000" + fresh.raw]?.let { fresh.copy(id = it.id) } ?: fresh }
         saveNodes(sub.id, nodes)
         return nodes
     }
 
+    private fun decodeSubscriptionBody(source: String): String {
+        val raw = source.removePrefix("\uFEFF").trim()
+        fun looksLikePayload(value: String): Boolean {
+            val text = value.removePrefix("\uFEFF").trim()
+            if (text.isEmpty()) return false
+            if (text.startsWith("{") || text.startsWith("[")) return true
+            if (text.contains("[Interface]", true) && text.contains("[Peer]", true)) return true
+            if (Regex("(?im)^\\s*(proxies|proxy-groups|proxy-providers|outbounds|endpoints|mixed-port|port)\\s*:").containsMatchIn(text)) return true
+            if (Regex("(?i)(vless|vmess|trojan|ss|hysteria2|tuic|anytls|socks|https?)://").containsMatchIn(text)) return true
+            return false
+        }
+        if (looksLikePayload(raw)) return raw
+        val compact = raw.filterNot(Char::isWhitespace)
+        val candidates = listOf(
+            runCatching { String(Base64.getDecoder().decode(compact), Charsets.UTF_8) }.getOrNull(),
+            runCatching { String(Base64.getUrlDecoder().decode(compact), Charsets.UTF_8) }.getOrNull(),
+            runCatching { String(Base64.getMimeDecoder().decode(compact), Charsets.UTF_8) }.getOrNull(),
+        )
+        return candidates.firstOrNull { it != null && looksLikePayload(it) }?.removePrefix("\uFEFF")?.trim()
+            ?: error("پاسخ سرور نه YAML/JSON معتبر است و نه اشتراک Base64 قابل‌خواندن")
+    }
+
     private fun parseNodes(body: String): List<DesktopNode> {
         val yamlRoot = runCatching { org.yaml.snakeyaml.Yaml().load<Any>(body) as? Map<*, *> }.getOrNull()
-        val isMihomoProfile = yamlRoot != null && (
-            (yamlRoot["proxies"] as? List<*>)?.isNotEmpty() == true ||
-            (yamlRoot["proxy-providers"] as? Map<*, *>)?.isNotEmpty() == true ||
-            (yamlRoot["proxy-groups"] as? List<*>)?.isNotEmpty() == true
-        )
-        if (isMihomoProfile) {
-            return listOf(DesktopNode(java.util.UUID.randomUUID().toString(), "پروفایل کامل Mihomo", body, "yaml", "Mihomo", 0))
+        if (yamlRoot != null && (yamlRoot["proxies"] is List<*> ||
+                yamlRoot["proxy-providers"] is Map<*, *> || yamlRoot["proxy-groups"] is List<*>)) {
+            val proxies = (yamlRoot["proxies"] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()
+            val converted = proxies.mapNotNull { clashProxyToSingBoxNode(it) }
+            val hasComplexRouting = (yamlRoot["proxy-groups"] as? List<*>)?.isNotEmpty() == true ||
+                (yamlRoot["rules"] as? List<*>)?.isNotEmpty() == true ||
+                (yamlRoot["proxy-providers"] as? Map<*, *>)?.isNotEmpty() == true ||
+                converted.size < proxies.size
+            val full = if (converted.isEmpty() || hasComplexRouting) listOf(
+                DesktopNode(java.util.UUID.randomUUID().toString(),
+                    yamlRoot["name"]?.toString()?.ifBlank { "پروفایل کامل Mihomo" } ?: "پروفایل کامل Mihomo",
+                    body, "yaml", "Mihomo", 0)
+            ) else emptyList()
+            return converted + full
         }
-        val links = Regex("(?i)(?:vless|vmess|trojan|ss)://[^\\s<>\\\"']+").findAll(body)
-            .map { it.value.trim().trimEnd(',', ';') }.distinct().toList()
+        val links = Regex("(?i)(?:vless|vmess|trojan|ss|hysteria2|tuic|anytls|socks|https?)://[^\\s<>\\\"']+")
+            .findAll(body).map { it.value.trim().trimEnd(',', ';') }.distinct().toList()
         if (links.isNotEmpty()) return links.mapNotNull { parseShare(it) }
         val ext = when {
             body.startsWith("{") || body.startsWith("[") -> "json"
@@ -1244,6 +1279,151 @@ internal object DesktopSubscriptionStore {
         }.getOrDefault("کانفیگ" to 0)
         return listOf(DesktopNode(java.util.UUID.randomUUID().toString(), name, body, ext, host, port))
     }
+
+    private fun clashProxyToSingBoxNode(node: Map<*, *>): DesktopNode? = runCatching {
+        fun value(key: String) = node[key]?.toString().orEmpty()
+        fun nested(key: String) = node[key] as? Map<*, *> ?: emptyMap<Any, Any>()
+        fun flag(key: String) = value(key).equals("true", true) || value(key) == "1"
+        fun number(key: String, default: Int = 0) = (node[key] as? Number)?.toInt() ?: value(key).toIntOrNull() ?: default
+        fun listValue(raw: Any?): List<String> = when (raw) {
+            is List<*> -> raw.mapNotNull { it?.toString()?.takeIf(String::isNotBlank) }
+            null -> emptyList()
+            else -> raw.toString().split(',').map(String::trim).filter(String::isNotEmpty)
+        }
+
+        val kind = value("type").lowercase()
+        val host = value("server")
+        val port = number("port")
+        require(host.isNotBlank() && port in 1..65535)
+        val tag = value("name").ifBlank { host + ":" + port }
+        val outboundType = when (kind) {
+            "socks5" -> "socks"
+            "ss" -> "shadowsocks"
+            else -> kind
+        }
+        require(outboundType in setOf("vless", "vmess", "trojan", "shadowsocks", "socks", "http", "hysteria2", "tuic", "anytls"))
+        val outbound = linkedMapOf<String, Any?>(
+            "type" to outboundType, "tag" to tag, "server" to host, "server_port" to port,
+        )
+        when (kind) {
+            "vless" -> {
+                val uuid = value("uuid")
+                require(uuid.isNotBlank())
+                outbound["uuid"] = uuid
+                value("flow").takeIf(String::isNotBlank)?.let { outbound["flow"] = it }
+            }
+            "vmess" -> {
+                val uuid = value("uuid")
+                require(uuid.isNotBlank())
+                outbound["uuid"] = uuid
+                outbound["security"] = value("cipher").ifBlank { "auto" }
+                outbound["alter_id"] = number("alterId", number("alter-id", 0))
+            }
+            "trojan", "anytls" -> {
+                val password = value("password")
+                require(password.isNotBlank())
+                outbound["password"] = password
+            }
+            "ss" -> {
+                val method = value("cipher").ifBlank { value("method") }
+                val password = value("password")
+                require(method.isNotBlank() && password.isNotBlank())
+                require(value("plugin").isBlank()) { "پلاگین Shadowsocks در تبدیل sing-box پشتیبانی نمی‌شود" }
+                outbound["method"] = method
+                outbound["password"] = password
+            }
+            "socks5", "http" -> {
+                value("username").takeIf(String::isNotBlank)?.let { outbound["username"] = it }
+                value("password").takeIf(String::isNotBlank)?.let { outbound["password"] = it }
+            }
+            "hysteria2" -> {
+                val password = value("password").ifBlank { value("auth") }
+                require(password.isNotBlank())
+                outbound["password"] = password
+                val obfs = nested("obfs")
+                if (obfs.isNotEmpty()) {
+                    val obfsType = obfs["type"]?.toString().orEmpty()
+                    val obfsPassword = obfs["password"]?.toString().orEmpty()
+                    if (obfsType.isNotBlank() && obfsPassword.isNotBlank()) outbound["obfs"] = linkedMapOf("type" to obfsType, "password" to obfsPassword)
+                }
+                value("up").toIntOrNull()?.let { outbound["up_mbps"] = it }
+                value("down").toIntOrNull()?.let { outbound["down_mbps"] = it }
+            }
+            "tuic" -> {
+                val uuid = value("uuid")
+                val password = value("password")
+                require(uuid.isNotBlank() && password.isNotBlank())
+                outbound["uuid"] = uuid
+                outbound["password"] = password
+                outbound["congestion_control"] = value("congestion-controller").ifBlank { "bbr" }
+                outbound["udp_relay_mode"] = value("udp-relay-mode").ifBlank { "native" }
+                if (flag("reduce-rtt")) outbound["zero_rtt_handshake"] = true
+            }
+        }
+
+        val tlsMap = nested("tls")
+        val reality = nested("reality-opts")
+        val tlsEnabled = node["tls"] == true || tlsMap["enabled"] == true ||
+            value("servername").isNotBlank() || value("sni").isNotBlank() ||
+            kind in setOf("trojan", "hysteria2", "tuic", "anytls")
+        if (tlsEnabled || reality.isNotEmpty()) {
+            val tls = linkedMapOf<String, Any?>("enabled" to true)
+            val serverName = value("servername").ifBlank { value("sni") }
+                .ifBlank { tlsMap["server_name"]?.toString().orEmpty() }.ifBlank { host }
+            tls["server_name"] = serverName
+            if (flag("skip-cert-verify") || tlsMap["insecure"] == true) tls["insecure"] = true
+            val alpn = listValue(node["alpn"]).ifEmpty { listValue(tlsMap["alpn"]) }
+            if (alpn.isNotEmpty()) tls["alpn"] = alpn
+            val fingerprint = value("client-fingerprint").ifBlank { tlsMap["fingerprint"]?.toString().orEmpty() }
+            if (fingerprint.isNotBlank()) tls["utls"] = linkedMapOf("enabled" to true, "fingerprint" to fingerprint)
+            if (reality.isNotEmpty()) {
+                val publicKey = reality["public-key"]?.toString().orEmpty()
+                require(publicKey.isNotBlank()) { "Reality public-key موجود نیست" }
+                tls["reality"] = linkedMapOf(
+                    "enabled" to true,
+                    "public_key" to publicKey,
+                    "short_id" to reality["short-id"]?.toString().orEmpty(),
+                )
+            }
+            outbound["tls"] = tls
+        }
+
+        val network = value("network").ifBlank { "tcp" }.lowercase()
+        val ws = nested("ws-opts")
+        val grpc = nested("grpc-opts")
+        val xh = nested("xhttp-opts")
+        when (network) {
+            "tcp", "raw" -> Unit
+            "ws" -> {
+                val transport = linkedMapOf<String, Any?>("type" to "ws")
+                ws["path"]?.toString()?.takeIf(String::isNotBlank)?.let { transport["path"] = it }
+                val headers = ws["headers"] as? Map<*, *> ?: emptyMap<Any, Any>()
+                val wsHost = headers["Host"]?.toString() ?: headers["host"]?.toString().orEmpty()
+                if (wsHost.isNotBlank()) transport["headers"] = linkedMapOf("Host" to wsHost)
+                outbound["transport"] = transport
+            }
+            "grpc" -> outbound["transport"] = linkedMapOf(
+                "type" to "grpc",
+                "service_name" to (grpc["grpc-service-name"]?.toString() ?: grpc["service-name"]?.toString().orEmpty()),
+            )
+            "httpupgrade" -> {
+                val transport = linkedMapOf<String, Any?>("type" to "httpupgrade")
+                ws["path"]?.toString()?.takeIf(String::isNotBlank)?.let { transport["path"] = it }
+                val headers = ws["headers"] as? Map<*, *> ?: emptyMap<Any, Any>()
+                val wsHost = headers["Host"]?.toString() ?: headers["host"]?.toString().orEmpty()
+                if (wsHost.isNotBlank()) transport["host"] = wsHost
+                outbound["transport"] = transport
+            }
+            else -> error("انتقال " + network + " در تبدیل sing-box پشتیبانی نمی‌شود")
+        }
+
+        val config = linkedMapOf<String, Any?>(
+            "log" to linkedMapOf("level" to "warn"),
+            "outbounds" to listOf(outbound, linkedMapOf("type" to "direct", "tag" to "direct")),
+            "route" to linkedMapOf("final" to tag),
+        )
+        DesktopNode(java.util.UUID.randomUUID().toString(), tag, toJson(config), "singbox", host, port)
+    }.getOrNull()
 
     private fun parseShare(link: String): DesktopNode? = runCatching {
         val scheme = link.substringBefore("://").lowercase()
