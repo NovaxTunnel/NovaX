@@ -3,7 +3,6 @@ package app.novax.client.core
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import app.novax.client.data.CheckProxy
 
 object ConfigBuilder {
 
