@@ -14,6 +14,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -259,7 +260,10 @@ object Store {
         if (sub.url == FreeConfigs.SUB_URL) return@withContext refreshFree()
         val body = fetch(sub.url)
         val parsed = LinkParser.parseAny(body).map { it.copy(subId = sub.id) }
-        if (parsed.isEmpty()) return@withContext 0
+        if (parsed.isEmpty()) {
+            val preview = body.trim().replace(Regex("\\s+"), " ").take(180)
+            throw IOException("پاسخ دریافت شد، اما فرمت اشتراک قابل‌شناسایی نیست" + if (preview.isBlank()) "" else ": $preview")
+        }
         val oldLink = selectedProfile()?.link
         profiles.value = profiles.value.filter { it.subId != sub.id } + parsed
         val keep = profiles.value.firstOrNull { it.link == oldLink } ?: profiles.value.firstOrNull()
@@ -270,9 +274,25 @@ object Store {
 
     private fun fetch(url: String): String {
         val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 15000; c.readTimeout = 20000
-        c.setRequestProperty("User-Agent", "NovaX/1.0 (v2rayNG compatible)")
-        return c.inputStream.bufferedReader().use { it.readText() }
+        c.connectTimeout = 15000
+        c.readTimeout = 25000
+        c.requestMethod = "GET"
+        c.instanceFollowRedirects = true
+        c.setRequestProperty("User-Agent", "NovaX/1.1")
+        c.setRequestProperty("Accept", "application/yaml, text/yaml, text/plain, application/json, */*")
+        try {
+            val status = c.responseCode
+            val stream = if (status in 200..299) c.inputStream else c.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (status !in 200..299) {
+                val detail = body.trim().replace(Regex("\\s+"), " ").take(180)
+                throw IOException("HTTP $status" + if (detail.isBlank()) "" else ": $detail")
+            }
+            if (body.isBlank()) throw IOException("سرور پاسخ خالی برگرداند (HTTP $status)")
+            return body.removePrefix("\\uFEFF")
+        } finally {
+            c.disconnect()
+        }
     }
 
     /** Big groups (> 50 servers) are tested 10 at a time so the phone and the list stay responsive. */
