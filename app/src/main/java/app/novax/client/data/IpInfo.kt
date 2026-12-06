@@ -1,6 +1,7 @@
 package app.novax.client.data
 
 import app.novax.client.BuildConfig
+import app.novax.client.core.CheckProxy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
@@ -8,7 +9,6 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Proxy
-import java.net.ServerSocket
 import java.net.URL
 
 /** Loopback SOCKS port the running core exposes only so the app can ask "what is my exit IP?" through the tunnel. */
