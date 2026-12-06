@@ -5,7 +5,6 @@ import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.URL
-import app.novax.client.core.ConfigBuilder
 
 data class IpDetails(
     val ip: String,
@@ -29,7 +28,7 @@ object IpLookup {
     fun fetch(): IpDetails? {
         // The app UID is intentionally excluded from Android's VPN to prevent core socket loops.
         // Query through the core's loopback SOCKS inbound so this reports tunnel egress, never ISP IP.
-        val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", ConfigBuilder.IP_PROXY_PORT))
+        val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", CheckProxy.port))
         for ((endpoint, fields) in providers) {
             val result = runCatching {
                 val connection = (URL(endpoint).openConnection(proxy) as HttpURLConnection).apply {
