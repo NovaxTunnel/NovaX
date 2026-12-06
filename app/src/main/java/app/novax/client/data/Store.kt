@@ -242,7 +242,9 @@ object Store {
         if (sub.url == FreeConfigs.SUB_URL) return@withContext refreshFree()
         val body = fetch(sub.url)
         val parsedRaw = LinkParser.parseAny(body).distinctBy { it.link }
-        if (parsedRaw.isEmpty()) return@withContext 0
+        require(parsedRaw.isNotEmpty()) {
+            "پاسخ اشتراک دریافت شد، اما هیچ کانفیگ YAML، JSON یا لینک پشتیبانی‌شده‌ای در آن پیدا نشد"
+        }
 
         // Reuse IDs for unchanged links and keep the selected server stable across refreshes.
         val previous = profiles.value.filter { it.subId == sub.id }.associateBy { it.link }
@@ -262,9 +264,28 @@ object Store {
 
     private fun fetch(url: String): String {
         val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 15000; c.readTimeout = 20000
-        c.setRequestProperty("User-Agent", "NovaX/1.0 (v2rayNG compatible)")
-        return c.inputStream.bufferedReader().use { it.readText() }
+        c.connectTimeout = 15000
+        c.readTimeout = 25000
+        c.instanceFollowRedirects = true
+        c.requestMethod = "GET"
+        c.setRequestProperty("User-Agent", "NovaX/1.1.343")
+        c.setRequestProperty("Accept", "application/yaml, text/yaml, application/x-yaml, text/plain, application/json, */*")
+        c.setRequestProperty("Cache-Control", "no-cache")
+        try {
+            val code = c.responseCode
+            val stream = if (code in 200..299) c.inputStream else c.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            require(code in 200..299) { "دریافت اشتراک ناموفق بود (HTTP $code)" }
+            require(body.isNotBlank()) { "سرور اشتراک پاسخ خالی برگرداند" }
+            require(body.length <= 8_000_000) { "حجم پاسخ اشتراک بیش از حد مجاز است" }
+            val lower = body.trimStart().lowercase()
+            require(!lower.startsWith("<!doctype html") && !lower.startsWith("<html")) {
+                "سرور به‌جای محتوای اشتراک، صفحهٔ HTML برگرداند"
+            }
+            return body.removePrefix("\\uFEFF")
+        } finally {
+            c.disconnect()
+        }
     }
 
     /** Test the requested set concurrently with bounded parallelism. */
