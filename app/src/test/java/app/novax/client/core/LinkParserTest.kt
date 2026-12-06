@@ -29,9 +29,8 @@ class LinkParserTest {
 
         val profiles = LinkParser.parseAny(yaml)
 
-        assertEquals(listOf("node-vless", "node-trojan", "Clash / Mihomo · کامل"), profiles.map { it.name })
-        assertEquals(listOf("vless", "trojan", "clash"), profiles.map { it.type })
-        assertEquals(yaml, profiles.last().link)
+        assertEquals(listOf("node-vless", "node-trojan"), profiles.map { it.name })
+        assertEquals(listOf("vless", "trojan"), profiles.map { it.type })
     }
 
     @Test

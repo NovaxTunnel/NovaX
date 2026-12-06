@@ -33,21 +33,13 @@ val NOVA_PALETTES = listOf(
 object ThemeState {
     var index by mutableIntStateOf(0)
     var glow by mutableStateOf(true)
-    var paletteStyle by mutableIntStateOf(2)
     val palette: NovaPalette get() = NOVA_PALETTES[index.coerceIn(0, NOVA_PALETTES.lastIndex)]
 }
 
 val Bg: Color get() = ThemeState.palette.bg
 val Surface2: Color get() = ThemeState.palette.surface
 val Violet: Color get() = ThemeState.palette.primary
-val Cyan: Color get() = if (ThemeState.paletteStyle == 1) ThemeState.palette.primary else ThemeState.palette.secondary
-val Tertiary: Color get() = when (ThemeState.paletteStyle) {
-    3 -> when (ThemeState.index) {
-        0 -> Color(0xFF34D399); 1 -> Color(0xFFF59E0B); 2 -> Color(0xFF38BDF8)
-        3 -> Color(0xFF60A5FA); 4 -> Color(0xFFF472B6); else -> Color(0xFFA3E635)
-    }
-    else -> Cyan
-}
+val Cyan: Color get() = ThemeState.palette.secondary
 val Mint = Color(0xFF34D399)
 val Amber = Color(0xFFFBBF24)
 val Rose = Color(0xFFFB7185)
@@ -60,7 +52,7 @@ val DialogBg: Color get() = Surface2.copy(alpha = 1f)
 fun NovaTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = darkColorScheme(
-            primary = Violet, secondary = Cyan, tertiary = Tertiary, background = Bg, surface = Surface2,
+            primary = Violet, secondary = Cyan, background = Bg, surface = Surface2,
             onSurface = TextHi, onBackground = TextHi, onPrimary = Color.White,
             surfaceVariant = Surface2, onSurfaceVariant = TextLo,
         ),

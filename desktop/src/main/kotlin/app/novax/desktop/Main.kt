@@ -3,13 +3,6 @@ package app.novax.desktop
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.background
@@ -17,12 +10,15 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import kotlinx.coroutines.delay
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import org.yaml.snakeyaml.Yaml
@@ -36,11 +32,7 @@ import java.util.Base64
 import java.net.InetSocketAddress
 import java.net.Socket
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -48,7 +40,7 @@ import kotlinx.coroutines.withContext
 
 private class DesktopPalette(val name: String, val primary: Color, val secondary: Color, val bg: Color, val surface: Color)
 private val PALETTES = listOf(
-    DesktopPalette("نوا", Color(0xFF7C5CFF), Color(0xFF22D3EE), Color(0xFF080B14), Color(0xFF111626)),
+    DesktopPalette("نوا", Color(0xFF7C5CFF), Color(0xFF22D3EE), Color(0xFF080B14), Color(0xFF141A2E)),
     DesktopPalette("اقیانوس", Color(0xFF3B82F6), Color(0xFF14B8A6), Color(0xFF061018), Color(0xFF0E1B26)),
     DesktopPalette("غروب", Color(0xFFFB923C), Color(0xFFF43F5E), Color(0xFF140A0A), Color(0xFF211214)),
     DesktopPalette("جنگل", Color(0xFF22C55E), Color(0xFFA3E635), Color(0xFF07110C), Color(0xFF0F1D15)),
@@ -59,53 +51,11 @@ private val themeFile get() = File(System.getProperty("user.home"), ".novax/them
 private fun loadTheme(): Int = runCatching { themeFile.readText().trim().toInt() }.getOrDefault(0).coerceIn(0, PALETTES.lastIndex)
 private fun saveTheme(i: Int) { runCatching { themeFile.parentFile.mkdirs(); themeFile.writeText(i.toString()) } }
 
-internal enum class Engine(val label: String) {
+private enum class Engine(val label: String) {
     XRAY("Xray"), CLASH("Mihomo"), SINGBOX("sing-box"),
     /** WireGuard runs on the Xray core (its built-in WireGuard outbound). */
     WIREGUARD("WireGuard"),
 }
-
-private fun localProxyFor(engine: Engine, file: File, fallbackPort: Int): java.net.Proxy? = runCatching {
-    fun proxy(type: java.net.Proxy.Type, rawPort: Any?): java.net.Proxy? {
-        val p = (rawPort as? Number)?.toInt() ?: rawPort?.toString()?.toIntOrNull() ?: return null
-        if (p !in 1..65535) return null
-        return java.net.Proxy(type, InetSocketAddress("127.0.0.1", p))
-    }
-    when (engine) {
-        Engine.WIREGUARD -> java.net.Proxy(java.net.Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", fallbackPort))
-        Engine.CLASH -> {
-            val root = Yaml().load<Any>(mihomoYamlText(file)) as? Map<*, *> ?: emptyMap<Any, Any>()
-            proxy(java.net.Proxy.Type.HTTP, root["mixed-port"] ?: root["port"])
-                ?: proxy(java.net.Proxy.Type.SOCKS, root["socks-port"])
-                ?: java.net.Proxy(java.net.Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", fallbackPort))
-        }
-        Engine.XRAY -> {
-            val root = loadJsonMap(file.readText())
-            val inbound = (root["inbounds"] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()
-                .firstOrNull {
-                    it["protocol"]?.toString()?.lowercase() in setOf("http", "socks") &&
-                        (it["listen"] == null || it["listen"].toString() in setOf("127.0.0.1", "localhost", "::1", "0.0.0.0", "::"))
-                }
-            if (inbound == null) java.net.Proxy(java.net.Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", fallbackPort)) else {
-                val type = if (inbound["protocol"]?.toString()?.equals("socks", true) == true) java.net.Proxy.Type.SOCKS else java.net.Proxy.Type.HTTP
-                proxy(type, inbound["port"])
-            }
-        }
-        Engine.SINGBOX -> {
-            val root = loadJsonMap(file.readText())
-            val inbounds = (root["inbounds"] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()
-            val inbound = inbounds.firstOrNull {
-                it["type"]?.toString()?.lowercase() in setOf("mixed", "http", "socks") &&
-                    (it["listen"] == null || it["listen"].toString() in setOf("127.0.0.1", "localhost", "::1", "0.0.0.0", "::"))
-            }
-            if (inbound == null) java.net.Proxy(java.net.Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", fallbackPort))
-            else {
-                val type = if (inbound["type"]?.toString()?.equals("socks", true) == true) java.net.Proxy.Type.SOCKS else java.net.Proxy.Type.HTTP
-                proxy(type, inbound["listen_port"])
-            }
-        }
-    }
-}.getOrNull()
 
 /** A path passed on the command line (Windows "Open with" / drag onto the exe) is opened on start. */
 fun main(args: Array<String>) = application {
@@ -123,110 +73,8 @@ private fun DesktopUi(initialFile: String?) {
     var port by remember { mutableStateOf("7890") }
     var pingBusy by remember { mutableStateOf(false) }
     var pingStatus by remember { mutableStateOf("") }
-    var publicIp by remember { mutableStateOf("در حال دریافت...") }
-    var publicCountry by remember { mutableStateOf("") }
-    var publicFlag by remember { mutableStateOf("🌐") }
-    var subscriptions by remember { mutableStateOf(DesktopSubscriptionStore.loadSubscriptions()) }
-    var selectedSubId by remember { mutableStateOf(DesktopSubscriptionStore.loadSelected(subscriptions)) }
-    var subNodes by remember { mutableStateOf(DesktopSubscriptionStore.loadNodes(selectedSubId)) }
-    var subBusyId by remember { mutableStateOf<String?>(null) }
-    var subDialog by remember { mutableStateOf(false) }
-    var subName by remember { mutableStateOf("") }
-    var subUrl by remember { mutableStateOf("") }
-    var nodePings by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
-    var nodesPingBusy by remember { mutableStateOf(false) }
-    var themeIdx by remember { mutableStateOf(loadTheme()) }
-    var tab by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
-
-    fun chooseSubscription(id: String) {
-        selectedSubId = id
-        DesktopSubscriptionStore.saveSelected(id)
-        subNodes = DesktopSubscriptionStore.loadNodes(id)
-        nodePings = emptyMap()
-    }
-
-    fun refreshDesktopSubscription(sub: DesktopSubscription) {
-        if (subBusyId != null) return
-        scope.launch {
-            subBusyId = sub.id
-            try {
-                val nodes = withContext(Dispatchers.IO) { DesktopSubscriptionStore.refresh(sub) }
-                if (selectedSubId == sub.id) subNodes = nodes
-                status = "اشتراک «${sub.name}» به‌روزرسانی شد؛ ${nodes.size} کانفیگ دریافت شد."
-            } catch (e: Exception) {
-                status = "به‌روزرسانی اشتراک ناموفق بود: ${e.message ?: "خطای شبکه"}"
-            } finally { subBusyId = null }
-        }
-    }
-
     val runner = remember { CoreRunner() }
-    LaunchedEffect(running, tun, systemProxy, port, engine, config) {
-        if (!running) {
-            publicIp = "پس از اتصال نمایش داده می‌شود"
-            publicCountry = ""
-            publicFlag = "🌐"
-        } else {
-            val fallbackPort = port.toIntOrNull()?.takeIf { it in 1..65535 } ?: 7890
-            // Query through the core's own loopback inbound. Do not use NO_PROXY in TUN mode:
-            // that would report the machine's direct ISP address instead of the tunnel egress.
-            val routeProxy = if (config != null) {
-                localProxyFor(engine, config!!, fallbackPort)
-                    ?: if (systemProxy) java.net.Proxy(java.net.Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", fallbackPort)) else null
-            } else if (systemProxy) {
-                java.net.Proxy(java.net.Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", fallbackPort))
-            } else null
-            if (routeProxy == null) {
-                publicIp = "پروکسی محلی هسته برای بررسی IP در دسترس نیست"
-                publicCountry = ""
-                publicFlag = "🌐"
-            } else {
-                publicIp = "در حال بررسی IP خروجی…"
-                val result = withContext(Dispatchers.IO) {
-                    val providers = listOf(
-                        Triple("https://ipwho.is/", "country", "country_code"),
-                        Triple("https://ipapi.co/json/", "country_name", "country_code"),
-                        Triple("https://ipinfo.io/json", "country", "country")
-                    )
-                    var found: Triple<String, String, String>? = null
-                    for ((url, countryField, codeField) in providers) {
-                        val attempt = runCatching {
-                            val connection = java.net.URL(url).openConnection(routeProxy) as java.net.HttpURLConnection
-                            connection.connectTimeout = 5000
-                            connection.readTimeout = 5000
-                            connection.setRequestProperty("Accept", "application/json")
-                            connection.setRequestProperty("User-Agent", "NovaX/1.0")
-                            try {
-                                if (connection.responseCode !in 200..299) return@runCatching null
-                                val body = connection.inputStream.bufferedReader().use { it.readText() }
-                                fun field(name: String): String {
-                                    val marker = "\"" + name + "\""
-                                    val after = body.substringAfter(marker, "")
-                                    return after.substringAfter(":", "").trim().removePrefix("\"").substringBefore("\"")
-                                }
-                                val ip = field("ip")
-                                if (ip.isBlank()) return@runCatching null
-                                val country = field(countryField)
-                                val code = field(codeField).uppercase()
-                                Triple(ip, country, code)
-                            } finally { connection.disconnect() }
-                        }.getOrNull()
-                        if (attempt != null) { found = attempt; break }
-                    }
-                    found
-                }
-                if (result != null) {
-                    publicIp = result.first
-                    publicCountry = result.second
-                    publicFlag = result.third.map { String(Character.toChars(0x1F1E6 + it.code - 'A'.code)) }.joinToString("").ifBlank { "🌐" }
-                } else {
-                    publicIp = "IP خروجی از مسیر تونل دریافت نشد"
-                    publicCountry = ""
-                    publicFlag = "🌐"
-                }
-            }
-        }
-    }
 
     fun openConfig(candidate: File) {
         try {
@@ -240,290 +88,273 @@ private fun DesktopUi(initialFile: String?) {
             status = "فایل معتبر: ${candidate.name} (${target.label})"
         } catch (e: Exception) { status = "خطا: ${e.message}" }
     }
-    LaunchedEffect(initialFile) {
-        if (initialFile != null && !running) File(initialFile).takeIf { it.isFile }?.let { openConfig(it) }
-    }
-
-    fun openDesktopNode(node: DesktopNode) {
+    val servers = remember { mutableStateListOf<File>().apply { addAll(loadServers()) } }
+    val pings = remember { mutableStateMapOf<String, Long>() }
+    val links = remember { mutableStateListOf<Pair<String, app.novax.client.core.Profile>>().apply { addAll(LinkStore.load()) } }
+    val subs = remember { mutableStateListOf<LinkStore.Sub>().apply { addAll(LinkStore.subs()) } }
+    var selLink by remember { mutableStateOf<String?>(null) }
+    var showMore by remember { mutableStateOf(60) }
+    fun reloadLinks() { links.clear(); links.addAll(LinkStore.load()); subs.clear(); subs.addAll(LinkStore.subs()) }
+    fun connect() {
         try {
-            val p = port.toIntOrNull()?.takeIf { it in 1..65534 } ?: 7890
-            val file = DesktopSubscriptionStore.materialize(node, p)
-            openConfig(file)
-            tab = 0
-        } catch (e: Exception) { status = "باز کردن کانفیگ ناموفق بود: ${e.message}" }
+            val cfg = config ?: error("کانفیگی انتخاب نشده")
+            runner.start(engine, cfg, tun, port.toIntOrNull()?.takeIf { it in 1..65535 } ?: error("پورت نامعتبر است"))
+            if (systemProxy) runner.enableSystemProxy(port.toIntOrNull() ?: error("پورت نامعتبر است"))
+            running = true
+            status = "متصل شد"
+        } catch (e: Exception) { runner.stop(); running = false; status = "اجرا ناموفق: ${e.message}" }
     }
-    suspend fun testDesktopNode(node: DesktopNode): Long = withContext(Dispatchers.IO) {
-        if (node.kind == "share") {
-            val testPort = java.net.ServerSocket(0).use { it.localPort }
-            val testConfig = DesktopSubscriptionStore.materialize(node, testPort)
-            runCatching { runner.probeXray(testConfig, testPort) }.getOrDefault(-1L)
-        } else {
-            DesktopSubscriptionStore.ping(node)
-        }
+    fun disconnect() { runner.stop(); running = false; status = "قطع شد" }
+    fun addServer(f: File) { if (servers.none { it.absolutePath == f.absolutePath }) { servers.add(f); saveServers(servers) } }
+    /** Switching config while connected reconnects automatically. */
+    fun selectServer(f: File) {
+        val was = running
+        if (was) disconnect()
+        openConfig(f)
+        if (config?.absolutePath == f.absolutePath) addServer(f)
+        if (was) connect()
+    }
+    fun selectProfile(p: app.novax.client.core.Profile) {
+        try {
+            val f = if (tun) File(System.getProperty("user.home"), ".novax/run-profile-singbox.json").also { it.parentFile.mkdirs(); it.writeText(SingBoxLink.build(p)) }
+                    else LinkStore.runnableFile(p, port.toIntOrNull() ?: 7890)
+            selLink = p.link
+            selectServer(f)
+        } catch (e: Exception) { status = "خطا: ${e.message}" }
+    }
+    LaunchedEffect(initialFile) {
+        if (initialFile != null && !running) File(initialFile).takeIf { it.isFile }?.let { openConfig(it); if (config != null) addServer(it) }
     }
 
+    var themeIdx by remember { mutableStateOf(loadTheme()) }
+    var tab by remember { mutableStateOf(0) }
     val pal = PALETTES[themeIdx]
     MaterialTheme(colorScheme = darkColorScheme(
         primary = pal.primary, secondary = pal.secondary, background = pal.bg, surface = pal.surface,
         surfaceVariant = pal.surface, onSurface = Color(0xFFF1F5FF), onBackground = Color(0xFFF1F5FF),
     )) {
       Surface(Modifier.fillMaxSize(), color = pal.bg) {
-        Column(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(pal.primary.copy(alpha = 0.18f), pal.bg))).verticalScroll(rememberScrollState()).padding(24.dp).animateContentSize(tween(240)), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = pal.surface.copy(alpha = 0.96f)),
-            ) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 18.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Box(Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)).background(Brush.linearGradient(listOf(pal.primary, pal.secondary))), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                        Text("N", color = Color.White, style = MaterialTheme.typography.headlineMedium)
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("NovaX", style = MaterialTheme.typography.headlineMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                        Text("اتصال امن و مدیریت کانفیگ‌ها", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF9AA4BF))
-                    }
-                    Surface(shape = RoundedCornerShape(50), color = pal.primary.copy(alpha = 0.16f)) {
-                        Text("Windows", modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp), color = pal.secondary, style = MaterialTheme.typography.labelMedium)
-                    }
+       Box(Modifier.fillMaxSize().drawBehind {
+           drawRect(Brush.radialGradient(listOf(pal.primary.copy(alpha = 0.30f), Color.Transparent), Offset(size.width * 0.1f, size.height * 0.02f), size.width))
+           drawRect(Brush.radialGradient(listOf(pal.secondary.copy(alpha = 0.16f), Color.Transparent), Offset(size.width * 0.95f, size.height * 0.55f), size.width * 0.9f))
+       }) {
+        Column(Modifier.fillMaxSize()) {
+         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (tab == 0) {
+                var ip by remember { mutableStateOf<Pair<String, String>?>(null) }
+                var realIp by remember { mutableStateOf<String?>(null) }
+                var upd0 by remember { mutableStateOf<Update.Info?>(null) }
+                LaunchedEffect(running) {
+                    delay(if (running) 2500 else 0)
+                    val r = withContext(Dispatchers.IO) { IpLookup.query(if (running) (port.toIntOrNull() ?: 7890) else null) }
+                    ip = r
+                    if (!running && r != null) realIp = r.first
                 }
-            }
-            TabRow(selectedTabIndex = tab, containerColor = pal.surface.copy(alpha = 0.55f), contentColor = pal.secondary) {
-                listOf("اصلی", "اشتراک‌ها", "کانفیگ‌ها", "رایگان", "تنظیمات").forEachIndexed { i, t -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) }) }
-            }
-            AnimatedVisibility(
-                visible = tab == 0,
-                enter = fadeIn(tween(240)) + slideInHorizontally(tween(260)) { it / 18 },
-                exit = fadeOut(tween(160)) + slideOutHorizontally(tween(180)) { -it / 24 },
-            ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Engine.values().forEach { e ->
-                    FilterChip(engine == e, {
-                        if (!running) { engine = e; config = null; if (e == Engine.XRAY || e == Engine.WIREGUARD) tun = false }
-                    }, label = { Text(e.label) })
+                LaunchedEffect(Unit) { upd0 = withContext(Dispatchers.IO) { Update.latest() } }
+                Text("NovaX", style = MaterialTheme.typography.headlineMedium, color = pal.primary, modifier = Modifier.align(androidx.compose.ui.Alignment.CenterHorizontally))
+                Spacer(Modifier.height(8.dp))
+                Box(Modifier.align(androidx.compose.ui.Alignment.CenterHorizontally).size(170.dp).clip(CircleShape)
+                    .background(if (running) Brush.linearGradient(listOf(Color(0xFF22C55E), Color(0xFF34D399))) else Brush.linearGradient(listOf(pal.primary, pal.secondary)))
+                    .clickable(enabled = config != null) { if (running) disconnect() else connect() },
+                    contentAlignment = androidx.compose.ui.Alignment.Center) {
+                    Text(if (running) "قطع" else "اتصال", color = Color.White, style = MaterialTheme.typography.headlineSmall)
                 }
-            }
-            Button(enabled = !running, onClick = {
-                val dialog = FileDialog(null as Frame?, "انتخاب کانفیگ", FileDialog.LOAD)
-                dialog.isVisible = true
-                if (dialog.file != null) openConfig(File(dialog.directory, dialog.file))
-            }) { Text("وارد کردن کانفیگ") }
-            Text(config?.absolutePath ?: "فایلی انتخاب نشده است")
-            if (running) {
-                Card(Modifier.fillMaxWidth()) {
-                    Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column {
-                            Text("IP عمومی", style = MaterialTheme.typography.labelMedium)
-                            Text(publicIp, style = MaterialTheme.typography.titleMedium)
-                            if (publicCountry.isNotBlank()) Text(publicCountry, style = MaterialTheme.typography.bodySmall)
-                        }
-                        Text(publicFlag, style = MaterialTheme.typography.headlineMedium)
+                Text(if (running) "متصل" else status, color = if (running) Color(0xFF34D399) else Color(0xFF8B93AD), modifier = Modifier.align(androidx.compose.ui.Alignment.CenterHorizontally))
+                val c = ip
+                val (col, label) = when {
+                    c == null -> Color.White to "مشخص نشد"
+                    !running -> Color.White to "قبل از اتصال"
+                    realIp != null && c.first == realIp -> Color(0xFFFBBF24) to "مخفی نشده"
+                    c.second.equals("IR", true) -> Color(0xFFFB7185) to "خروجی ایران؛ بد"
+                    else -> Color(0xFF34D399) to "عالی؛ مخفی شد"
+                }
+                GlassCard {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Box(Modifier.size(12.dp).clip(CircleShape).background(col))
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) { Text("IP شما", style = MaterialTheme.typography.bodySmall); Text(c?.first ?: "—") }
+                        Text(label, color = col)
                     }
                 }
-            }
-
-            }
-            AnimatedVisibility(
-                visible = tab == 1,
-                enter = fadeIn(tween(240)) + slideInHorizontally(tween(260)) { it / 18 },
-                exit = fadeOut(tween(160)) + slideOutHorizontally(tween(180)) { -it / 24 },
-            ) {
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Text("اشتراک‌ها", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                    Button(onClick = { subName = ""; subUrl = ""; subDialog = true }) { Text("+ افزودن اشتراک") }
+                GlassCard(onClick = { tab = 1 }) {
+                    Text("سرور انتخاب‌شده", style = MaterialTheme.typography.bodySmall)
+                    Text(config?.name ?: "هنوز کانفیگی انتخاب نشده؛ برای افزودن لمس کن")
                 }
-                subscriptions.forEachIndexed { index, sub ->
-                    Card(Modifier.fillMaxWidth().clickable { chooseSubscription(sub.id); tab = 2 }) {
-                        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Column(Modifier.weight(1f)) {
-                                Text(sub.name, style = MaterialTheme.typography.titleMedium)
-                                Text("${DesktopSubscriptionStore.loadNodes(sub.id).size} کانفیگ", style = MaterialTheme.typography.bodySmall)
-                            }
-                            if (subBusyId == sub.id) CircularProgressIndicator(Modifier.size(20.dp))
-                            else IconButton(onClick = { refreshDesktopSubscription(sub) }) { Text("↻") }
-                            IconButton(enabled = index > 0, onClick = { subscriptions = DesktopSubscriptionStore.moveSubscription(subscriptions, sub.id, -1) }) { Text("↑") }
-                            IconButton(enabled = index < subscriptions.lastIndex, onClick = { subscriptions = DesktopSubscriptionStore.moveSubscription(subscriptions, sub.id, 1) }) { Text("↓") }
-                            IconButton(onClick = {
-                                subscriptions = DesktopSubscriptionStore.deleteSubscription(subscriptions, sub.id)
-                                if (selectedSubId == sub.id) chooseSubscription(subscriptions.firstOrNull()?.id ?: "")
-                            }) { Text("×") }
-                        }
-                    }
-                }
-                if (subscriptions.isEmpty()) Text("هنوز اشتراکی اضافه نشده است. برای افزودن، دکمهٔ + را بزنید.", style = MaterialTheme.typography.bodyMedium)
-                if (subDialog) {
-                    AlertDialog(
-                        onDismissRequest = { subDialog = false },
-                        title = { Text("افزودن اشتراک") },
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(subName, { subName = it }, label = { Text("نام اشتراک") }, singleLine = true)
-                                OutlinedTextField(subUrl, { subUrl = it }, label = { Text("لینک اشتراک") }, singleLine = true)
-                            }
-                        },
-                        confirmButton = {
-                            TextButton(onClick = {
-                                if (subUrl.startsWith("http")) {
-                                    val added = DesktopSubscriptionStore.addSubscription(subscriptions, subName, subUrl.trim())
-                                    subscriptions = added.first
-                                    chooseSubscription(added.second.id)
-                                    subDialog = false
-                                    refreshDesktopSubscription(added.second)
-                                }
-                            }) { Text("ذخیره") }
-                        },
-                        dismissButton = { TextButton(onClick = { subDialog = false }) { Text("انصراف") } },
-                    )
-                }
+                upd0?.let { u -> GlassCard(onClick = { runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(u.url)) } }) {
+                    Text("نسخهٔ جدید " + u.tag + " آماده است؛ برای دانلود لمس کن", color = pal.secondary)
+                } }
             }
-            AnimatedVisibility(
-                visible = tab == 2,
-                enter = fadeIn(tween(240)) + slideInHorizontally(tween(260)) { it / 18 },
-                exit = fadeOut(tween(160)) + slideOutHorizontally(tween(180)) { -it / 24 },
-            ) {
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Text("کانفیگ‌ها", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                    val activeSub = subscriptions.firstOrNull { it.id == selectedSubId }
-                    if (activeSub != null) {
-                        OutlinedButton(onClick = { refreshDesktopSubscription(activeSub) }, enabled = subBusyId == null) { Text(if (subBusyId == activeSub.id) "در حال دریافت…" else "به‌روزرسانی") }
-                    }
-                    OutlinedButton(onClick = {
-                        if (!nodesPingBusy && subNodes.isNotEmpty()) {
-                            nodesPingBusy = true
+            if (tab == 1) {
+                Text("سرورها", style = MaterialTheme.typography.headlineSmall)
+                Button(enabled = true, onClick = {
+                    val dialog = FileDialog(null as Frame?, "انتخاب کانفیگ", FileDialog.LOAD)
+                    dialog.isVisible = true
+                    if (dialog.file != null) selectServer(File(dialog.directory, dialog.file))
+                }) { Text("وارد کردن کانفیگ") }
+                var subUrl by remember { mutableStateOf("") }
+                var subBusy by remember { mutableStateOf(false) }
+                GlassCard {
+                    Text("افزودن اشتراک یا لینک", style = MaterialTheme.typography.titleSmall)
+                    OutlinedTextField(subUrl, { subUrl = it }, label = { Text("لینک اشتراک (https://…) یا لینک vless/vmess/trojan/ss") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(enabled = !subBusy && subUrl.isNotBlank(), onClick = {
+                            subBusy = true
                             scope.launch {
-                                nodePings = withContext(Dispatchers.IO) {
-                                    coroutineScope {
-                                        val permits = kotlinx.coroutines.sync.Semaphore(4)
-                                        subNodes.map { node ->
-                                            async {
-                                                permits.withPermit { node.id to testDesktopNode(node) }
-                                            }
-                                        }.awaitAll().toMap()
+                                val t = subUrl.trim()
+                                val n = withContext(Dispatchers.IO) { runCatching { if (t.startsWith("http")) LinkStore.addSubscription("", t) else LinkStore.importText(t, "") }.getOrElse { -1 } }
+                                status = if (n < 0) "افزودن ناموفق بود" else "$n سرور اضافه شد"
+                                if (n >= 0) subUrl = ""
+                                reloadLinks(); subBusy = false
+                            }
+                        }) { Text(if (subBusy) "در حال دریافت…" else "افزودن") }
+                        OutlinedButton(enabled = !subBusy, onClick = {
+                            subBusy = true
+                            scope.launch { withContext(Dispatchers.IO) { LinkStore.refreshAll() }; reloadLinks(); subBusy = false; status = "اشتراک‌ها به‌روز شد" }
+                        }) { Text("به‌روزرسانی اشتراک‌ها") }
+                    }
+                }
+                val groups = links.groupBy { it.first }
+                groups.forEach { (g, items) ->
+                    val title = when (g) { "" -> "کانفیگ‌های دستی"; "free" -> "کانفیگ رایگان"; else -> subs.firstOrNull { it.url == g }?.name ?: g }
+                    Text("$title (${items.size})", style = MaterialTheme.typography.titleSmall)
+                    items.take(showMore).forEach { (_, p) ->
+                        val sel = selLink == p.link
+                        GlassCard(selected = sel, onClick = { selectProfile(p) }) {
+                            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Column(Modifier.weight(1f)) { Text(p.name, maxLines = 2); Text(p.type + " • " + p.address, style = MaterialTheme.typography.bodySmall, maxLines = 1) }
+                                if (sel) Text("✓", color = Color(0xFF34D399))
+                                pings[p.link]?.let { Text(if (it < 0) "×" else "$it ms", color = if (it in 0..300) Color(0xFF34D399) else Color(0xFFFBBF24)) }
+                                TextButton(onClick = { scope.launch { pings[p.link] = withContext(Dispatchers.IO) { runCatching {
+                                    val t0 = System.nanoTime(); Socket().use { it.connect(InetSocketAddress(p.address, p.port), 3000) }; (System.nanoTime() - t0) / 1_000_000 }.getOrDefault(-1L) } } }) { Text("پینگ") }
+                                TextButton(onClick = { LinkStore.remove(g, p.link); reloadLinks() }) { Text("حذف", color = Color(0xFFFB7185)) }
+                            }
+                        }
+                    }
+                    if (items.size > showMore) OutlinedButton(onClick = { showMore += 60 }) { Text("نمایش بیشتر (${items.size - showMore})") }
+                }
+                if (servers.isEmpty() && links.isEmpty()) Text("هنوز سروری نیست؛ فایل کانفیگ (Xray/Mihomo/sing-box/WireGuard) اضافه کن.", style = MaterialTheme.typography.bodySmall)
+                servers.toList().forEach { f ->
+                    val sel = config?.absolutePath == f.absolutePath
+                    val eng = detectEngine(f)
+                    GlassCard(selected = sel, onClick = { selectServer(f) }) {
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.weight(1f)) {
+                                Text(f.name, maxLines = 2)
+                                Text(eng?.label ?: "نامشخص", style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (sel) Text("✓", color = Color(0xFF34D399))
+                            pings[f.absolutePath]?.let { Text(if (it < 0) "×" else "$it ms", color = if (it in 0..300) Color(0xFF34D399) else Color(0xFFFBBF24)) }
+                            TextButton(onClick = {
+                                scope.launch {
+                                    pings[f.absolutePath] = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            val e = extractEndpoint(f, eng ?: Engine.CLASH)
+                                            val t0 = System.nanoTime()
+                                            Socket().use { it.connect(InetSocketAddress(e.first, e.second), 3000) }
+                                            (System.nanoTime() - t0) / 1_000_000
+                                        }.getOrDefault(-1L)
                                     }
                                 }
-                                nodesPingBusy = false
-                            }
-                        }
-                    }, enabled = !nodesPingBusy && subNodes.isNotEmpty()) { Text(if (nodesPingBusy) "در حال تست…" else "تست همه") }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Text("اشتراک:")
-                    var pickSub by remember { mutableStateOf(false) }
-                    Box {
-                        OutlinedButton(onClick = { pickSub = true }) { Text(subscriptions.firstOrNull { it.id == selectedSubId }?.name ?: "انتخاب اشتراک") }
-                        DropdownMenu(expanded = pickSub, onDismissRequest = { pickSub = false }) {
-                            subscriptions.forEach { sub -> DropdownMenuItem(text = { Text(sub.name) }, onClick = { chooseSubscription(sub.id); pickSub = false }) }
-                        }
-                    }
-                }
-                if (subNodes.isEmpty()) Text("برای این اشتراک هنوز کانفیگی ذخیره نشده است. از بخش اشتراک‌ها آن را به‌روزرسانی کنید.")
-                subNodes.forEach { node ->
-                    Card(Modifier.fillMaxWidth().clickable { openDesktopNode(node) }) {
-                        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Column(Modifier.weight(1f)) {
-                                Text(node.name, style = MaterialTheme.typography.titleSmall)
-                                Text(node.host + ":" + node.port, style = MaterialTheme.typography.bodySmall)
-                            }
-                            Text(nodePings[node.id]?.let { if (it > 0) "${it} ms" else "قطع" } ?: "—", style = MaterialTheme.typography.bodySmall)
-                            OutlinedButton(onClick = {
-                                scope.launch {
-                                    val value = testDesktopNode(node)
-                                    nodePings = nodePings + (node.id to value)
-                                }
                             }) { Text("پینگ") }
-                            Button(onClick = { openDesktopNode(node) }) { Text("انتخاب") }
+                            TextButton(onClick = { servers.remove(f); saveServers(servers) }) { Text("حذف", color = Color(0xFFFB7185)) }
                         }
                     }
                 }
             }
-            AnimatedVisibility(
-                visible = tab == 3,
-                enter = fadeIn(tween(240)) + slideInHorizontally(tween(260)) { it / 18 },
-                exit = fadeOut(tween(160)) + slideOutHorizontally(tween(180)) { -it / 24 },
-            ) {
-                var subsList by remember { mutableStateOf(FreeConfigBatch.freeSubs) }
-                LaunchedEffect(Unit) {
-                    subsList = withContext(Dispatchers.IO) { FreeConfigBatch.subsNow() }
-                }
-                var freeBusy by remember { mutableStateOf(false) }
-                var freeKeepOnCancel by remember { mutableStateOf(false) }
-                var freeCanceling by remember { mutableStateOf(false) }
-                var freeProgress by remember { mutableStateOf("") }
-                val freeStaged = remember { mutableStateListOf<String>() }
-                var freeJob by remember { mutableStateOf<Job?>(null) }
+            if (tab == 2) {
+            var warpIdx by remember { mutableStateOf(0) }
+            var warpEndpoints by remember { mutableStateOf(listOf("162.159.192.1:2408")) }
+            var subsList by remember { mutableStateOf(FreeConfigBatch.freeSubs) }
+            LaunchedEffect(Unit) {
+                withContext(Dispatchers.IO) { FreeConfigBatch.warpEndpointsNow() to FreeConfigBatch.subsNow() }
+                    .let { (w, s) -> warpEndpoints = w; subsList = s }
+            }
+            var freeBusy by remember { mutableStateOf(false) }
+            var freeKeepOnCancel by remember { mutableStateOf(false) }
+            var freeCanceling by remember { mutableStateOf(false) }
+            var freeProgress by remember { mutableStateOf("") }
+            val freeStaged = remember { mutableStateListOf<String>() }
+            var freeJob by remember { mutableStateOf<Job?>(null) }
 
-                Text("۱) اسکن کانفیگ‌های رایگان", style = MaterialTheme.typography.titleMedium)
-                Text("از فهرست منابع عمومی کانفیگ می‌گیرد، موارد تکراری را حذف می‌کند و هر مورد را با اجرای واقعی هسته و درخواست HTTPS آزمایش می‌کند.", style = MaterialTheme.typography.bodySmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(enabled = !freeBusy, onClick = {
-                        freeStaged.clear()
-                        freeProgress = "آماده‌سازی دریافت…"
-                        freeKeepOnCancel = false
-                        freeCanceling = false
-                        freeBusy = true
-                        freeJob = scope.launch {
-                            try {
-                                FreeConfigBatch.run(
-                                    onProgress = { message -> withContext(Dispatchers.Main) { freeProgress = message } },
-                                    onHealthy = { link -> withContext(Dispatchers.Main) { if (!freeStaged.contains(link)) freeStaged.add(link) } },
-                                    from = withContext(Dispatchers.IO) { FreeConfigBatch.listSourcesNow() },
-                                )
-                                val saved = FreeConfigBatch.saveToLibrary(freeStaged.toList())
-                                freeProgress = "پایان آزمایش؛ " + saved + " کانفیگ جدید ذخیره شد."
-                                status = "فهرست کانفیگ‌های رایگان: " + FreeConfigBatch.libraryPath()
-                                freeStaged.clear()
-                            } catch (cancelled: CancellationException) {
-                                val keep = freeKeepOnCancel
-                                val saved = if (keep) withContext(NonCancellable) { FreeConfigBatch.saveToLibrary(freeStaged.toList()) } else 0
-                                if (!keep) freeStaged.clear()
-                                freeProgress = if (keep) "متوقف شد؛ " + saved + " کانفیگ پاسخ‌گو ذخیره شد." else "اسکن لغو شد؛ نتایج موقت حذف شدند."
-                                if (keep && saved > 0) status = "فهرست کانفیگ‌های رایگان: " + FreeConfigBatch.libraryPath()
-                            } catch (e: Exception) {
-                                freeProgress = "خطا در اسکن: " + (e.message ?: "خطای نامشخص")
-                                freeStaged.clear()
-                            } finally {
-                                freeBusy = false
-                                freeJob = null
-                                freeKeepOnCancel = false
-                                freeCanceling = false
-                            }
-                        }
-                    }) { Text(if (freeBusy) "در حال اسکن…" else "شروع اسکن و آزمایش") }
-                    OutlinedButton(
-                        enabled = freeBusy && !freeCanceling,
-                        onClick = { freeCanceling = true; freeKeepOnCancel = false; freeProgress = "در حال لغو…"; freeJob?.cancel() }
-                    ) { Text("لغو و حذف") }
-                    Button(
-                        enabled = freeBusy && !freeCanceling,
-                        onClick = { freeCanceling = true; freeKeepOnCancel = true; freeProgress = "در حال ذخیره موارد پاسخ‌گو…"; freeJob?.cancel() }
-                    ) { Text("توقف و ذخیره (" + freeStaged.size + ")") }
-                }
-                if (freeProgress.isNotBlank() || freeBusy) {
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(freeProgress, style = MaterialTheme.typography.bodyMedium)
-                            if (freeBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                            Text("کانفیگ‌های پاسخ‌گو در این نوبت: " + freeStaged.size, style = MaterialTheme.typography.titleSmall)
+            Text("دریافت کانفیگ رایگان", style = MaterialTheme.typography.titleMedium)
+            Text("کانفیگ‌ها ابتدا در یک نوبت موقت جمع‌آوری و با TCP آزمایش می‌شوند؛ فقط پس از پایان یا انتخاب دکمهٔ سبز به کتابخانه اضافه خواهند شد.", style = MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(enabled = !freeBusy, onClick = {
+                    freeStaged.clear()
+                    freeProgress = "آماده‌سازی دریافت…"
+                    freeKeepOnCancel = false
+                    freeCanceling = false
+                    freeBusy = true
+                    freeJob = scope.launch {
+                        try {
+                            FreeConfigBatch.run(
+                                onProgress = { message -> withContext(Dispatchers.Main) { freeProgress = message } },
+                                onHealthy = { link -> withContext(Dispatchers.Main) { if (!freeStaged.contains(link)) freeStaged.add(link) } },
+                                from = withContext(Dispatchers.IO) { FreeConfigBatch.listSourcesNow() },
+                            )
+                            val saved = FreeConfigBatch.saveToLibrary(freeStaged.toList())
+                            withContext(Dispatchers.Main) { LinkStore.importText(freeStaged.joinToString("\n"), "free"); reloadLinks() }
+                            freeProgress = "پایان دریافت؛ " + saved + " کانفیگ جدید به کتابخانه اضافه شد."
+                            status = "فهرست کانفیگ‌های رایگان: " + FreeConfigBatch.libraryPath()
+                            freeStaged.clear()
+                        } catch (cancelled: CancellationException) {
+                            val keep = freeKeepOnCancel
+                            val saved = if (keep) withContext(NonCancellable) { FreeConfigBatch.saveToLibrary(freeStaged.toList()) } else 0
+                            if (!keep) freeStaged.clear()
+                            freeProgress = if (keep) "متوقف شد؛ " + saved + " کانفیگ سالمِ این نوبت اضافه شد." else "این نوبت لغو شد؛ کانفیگ‌های موقت حذف شدند."
+                            if (keep && saved > 0) status = "فهرست کانفیگ‌های رایگان: " + FreeConfigBatch.libraryPath()
+                        } catch (e: Exception) {
+                            freeProgress = "خطا در دریافت: " + (e.message ?: "خطای نامشخص")
+                            freeStaged.clear()
+                        } finally {
+                            freeBusy = false
+                            freeJob = null
+                            freeKeepOnCancel = false
+                            freeCanceling = false
                         }
                     }
-                }
-
-                Text("۲) اشتراک‌های رایگان آماده", style = MaterialTheme.typography.titleMedium)
-                Text("با افزودن، اشتراک وارد فهرست اشتراک‌ها می‌شود و همان لحظه دریافت می‌شود. به‌روزرسانی بعدی هم کانفیگ‌های قبلی و انتخاب فعلی را حفظ می‌کند.", style = MaterialTheme.typography.bodySmall)
-                subsList.forEach { (name, url) ->
-                    val existing = subscriptions.firstOrNull { it.url == url }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                        Button(enabled = subBusyId == null, onClick = {
-                            val (next, sub) = DesktopSubscriptionStore.addSubscription(subscriptions, name, url)
-                            subscriptions = next
-                            chooseSubscription(sub.id)
-                            refreshDesktopSubscription(sub)
-                        }) { Text(if (existing == null) "افزودن و دریافت" else "به‌روزرسانی") }
+                }) { Text(if (freeBusy) "در حال دریافت…" else "دریافت و آزمایش رایگان") }
+                Button(
+                    enabled = freeBusy && !freeCanceling,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = { freeCanceling = true; freeKeepOnCancel = false; freeProgress = "در حال لغو و حذف نوبت فعلی…"; freeJob?.cancel() }
+                ) { Text(if (freeCanceling) "در حال لغو…" else "لغو و حذف این نوبت") }
+                Button(
+                    enabled = freeBusy && !freeCanceling,
+                    colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color(0xFF2E7D32)),
+                    onClick = { freeCanceling = true; freeKeepOnCancel = true; freeProgress = "در حال لغو؛ کانفیگ‌های سالم فعلی در حال افزودن…"; freeJob?.cancel() }
+                ) { Text(if (freeCanceling) "در حال لغو…" else "لغو و افزودن (" + freeStaged.size + ")") }
+            }
+            if (freeProgress.isNotBlank() || freeBusy) {
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Text(freeProgress.ifBlank { "در حال آماده‌سازی دریافت…" }, style = MaterialTheme.typography.bodyMedium)
+                        if (freeBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Text("کانفیگ سالم در نوبت فعلی", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                            Text(freeStaged.size.toString(), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+                        }
+                        if (freeBusy) Text("نتایج موقت‌اند؛ دکمهٔ قرمز همهٔ این نوبت را دور می‌ریزد و دکمهٔ سبز فقط موارد سالم فعلی را اضافه می‌کند.", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
-            if (tab == 0) {
+
+            Text("اشتراک‌های رایگان آماده", style = MaterialTheme.typography.titleMedium)
+            subsList.forEach { (name, url) ->
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(name, Modifier.weight(1f))
+                    OutlinedButton(enabled = !freeBusy, onClick = {
+                        scope.launch {
+                            freeProgress = "در حال دریافت «" + name + "»…"
+                            val n = withContext(Dispatchers.IO) { runCatching { LinkStore.addSubscription(name, url) }.getOrElse { -1 } }
+                            freeProgress = if (n < 0) "دریافت ناموفق بود" else "$n سرور از «" + name + "» اضافه شد؛ در تب سرورها ببین"
+                            withContext(Dispatchers.Main) { reloadLinks() }
+                        }
+                    }) { Text("افزودن") }
+                }
+            }
+            }
+            if (tab == 3) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Button(enabled = config != null && !running && !pingBusy, onClick = {
                     val selected = config ?: return@Button
@@ -538,7 +369,7 @@ private fun DesktopUi(initialFile: String?) {
                             runCatching {
                                 val endpoint = extractEndpoint(selected, engine)
                                 val started = System.nanoTime()
-                                Socket().use { it.connect(InetSocketAddress(endpoint.first, endpoint.second), 1200) }
+                                Socket().use { it.connect(InetSocketAddress(endpoint.first, endpoint.second), 3000) }
                                 ((System.nanoTime() - started) / 1_000_000.0).toLong()
                             }
                         }
@@ -561,34 +392,15 @@ private fun DesktopUi(initialFile: String?) {
                 Text("استفاده از پراکسی سیستم Windows")
             }
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Checkbox(checked = tun, onCheckedChange = { tun = it }, enabled = !running && (engine == Engine.CLASH || engine == Engine.SINGBOX))
-                Text("حالت TUN (فقط Mihomo و sing-box؛ نیازمند اجرای Administrator)")
+                Checkbox(checked = tun, onCheckedChange = { v -> tun = v; links.firstOrNull { it.second.link == selLink }?.let { selectProfile(it.second) } }, enabled = true)
+                Text("حالت TUN: کل ترافیک کامپیوتر از VPN رد می‌شود (با sing-box؛ نیاز به Run as administrator)")
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(enabled = !running && config != null, onClick = {
-                    try {
-                        runner.start(engine, config!!, tun, port.toIntOrNull()?.takeIf { it in 1..65535 } ?: error("پورت نامعتبر است"))
-                        if (systemProxy) runner.enableSystemProxy(port.toIntOrNull() ?: error("پورت نامعتبر است"))
-                        running = true
-                        status = "هسته فعال است. گزارش اجرا: %USERPROFILE%\\.novax\\core.log"
-                    } catch (e: Exception) { runner.stop(); status = "اجرا ناموفق: ${e.message}" }
-                }) { Text("شروع") }
-                OutlinedButton(enabled = running, onClick = {
-                    runner.stop(); running = false; status = "هسته متوقف شد و پراکسی سیستم بازیابی شد."
-                }) { Text("توقف") }
-            }
-            Text(status)
             Text("برای TUN باید برنامه را با Run as administrator اجرا کنید. در حالت TUN، ورودی tun در نسخهٔ کاری کانفیگ Mihomo یا sing-box فعال می‌شود. WireGuard با Xray اجرا می‌شود و فقط پراکسی محلی HTTP (پورت بالا) و SOCKS (پورت بعدی) می‌سازد.", style = MaterialTheme.typography.bodySmall)
             }
-            AnimatedVisibility(
-                visible = tab == 4,
-                enter = fadeIn(tween(240)) + slideInHorizontally(tween(260)) { it / 18 },
-                exit = fadeOut(tween(160)) + slideOutHorizontally(tween(180)) { -it / 24 },
-            ) {
+            if (tab == 3) {
                 var upd by remember { mutableStateOf<Update.Info?>(null) }
                 LaunchedEffect(Unit) { upd = withContext(Dispatchers.IO) { Update.latest() } }
                 Text("نسخهٔ فعلی: " + Update.currentVersion, style = MaterialTheme.typography.bodySmall)
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 upd?.let { u ->
                     Button(onClick = { runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(u.url)) } }) { Text("نسخهٔ جدید " + u.tag + " آماده است — دانلود") }
                 }
@@ -604,11 +416,43 @@ private fun DesktopUi(initialFile: String?) {
                     }
                 }
             }
+         }
+         BottomBar(tab, pal) { tab = it }
         }
+       }
       }
     }
 }
+
+@Composable
+private fun GlassCard(selected: Boolean = false, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(20.dp)
+    val green = Color(0xFF34D399)
+    Column(
+        Modifier.fillMaxWidth().clip(shape)
+            .background(if (selected) green.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f))
+            .border(if (selected) 2.dp else 1.dp, if (selected) green else Color.White.copy(alpha = 0.10f), shape)
+            .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+            .padding(14.dp),
+        content = content,
+    )
 }
+
+@Composable
+private fun BottomBar(tab: Int, pal: DesktopPalette, onTab: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().background(pal.surface).padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceAround) {
+        listOf("خانه" to "⌂", "سرورها" to "☰", "رایگان" to "🎁", "تنظیمات" to "⚙").forEachIndexed { i, (name, icon) ->
+            Column(Modifier.clickable { onTab(i) }.padding(horizontal = 12.dp, vertical = 4.dp), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+                Text(icon, color = if (tab == i) pal.primary else Color(0xFF8B93AD))
+                Text(name, color = if (tab == i) pal.primary else Color(0xFF8B93AD), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+private val serversFile get() = File(System.getProperty("user.home"), ".novax/servers.txt")
+private fun loadServers(): List<File> = runCatching { serversFile.readLines().map { File(it) }.filter { it.isFile } }.getOrDefault(emptyList())
+private fun saveServers(list: List<File>) { runCatching { serversFile.parentFile.mkdirs(); serversFile.writeText(list.joinToString("\n") { it.absolutePath }) } }
 
 /**
  * Read plain or base64-wrapped Mihomo subscription YAML. Keep the decoded text
@@ -801,46 +645,6 @@ private fun detectEngine(file: File): Engine? = runCatching {
     }
 }.getOrNull()
 
-/** Add a private loopback HTTP inbound for IP lookup when an Xray profile has no local proxy. */
-private fun xrayConfigText(file: File, port: Int): String {
-    val root = LinkedHashMap(loadJsonMap(file.readText()))
-    val inbounds = (root["inbounds"] as? List<*>)?.filterIsInstance<Map<*, *>>()
-        .orEmpty().map { it.entries.associate { e -> e.key.toString() to e.value } }.toMutableList()
-    val hasLocalProxy = inbounds.any { inbound ->
-        inbound["protocol"]?.toString()?.lowercase() in setOf("http", "socks") &&
-            (inbound["listen"] == null || inbound["listen"].toString() in setOf("127.0.0.1", "localhost", "::1", "0.0.0.0", "::"))
-    }
-    if (!hasLocalProxy) {
-        val tag = "novax-ip-in"
-        inbounds += linkedMapOf(
-            "tag" to tag, "listen" to "127.0.0.1", "port" to port,
-            "protocol" to "http", "settings" to linkedMapOf<String, Any?>(),
-        )
-        val outs = (root["outbounds"] as? List<*>)?.filterIsInstance<Map<*, *>>().orEmpty()
-        val preferred = outs.firstOrNull {
-            it["tag"]?.toString()?.lowercase() !in setOf("direct", "block")
-        } ?: outs.firstOrNull()
-        if (preferred != null) {
-            val outbounds = outs.map { it.entries.associate { e -> e.key.toString() to e.value }.toMutableMap() }.toMutableList()
-            var targetTag = preferred["tag"]?.toString()
-            if (targetTag.isNullOrBlank()) {
-                targetTag = "novax-default-proxy"
-                val index = outs.indexOf(preferred)
-                outbounds[index]["tag"] = targetTag
-                root["outbounds"] = outbounds
-            }
-            val routing = ((root["routing"] as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value }
-                ?: emptyMap()).toMutableMap()
-            val rules = (routing["rules"] as? List<*>)?.toMutableList() ?: mutableListOf()
-            rules.add(0, linkedMapOf("type" to "field", "inboundTag" to listOf(tag), "outboundTag" to targetTag))
-            routing["rules"] = rules
-            root["routing"] = routing
-        }
-    }
-    root["inbounds"] = inbounds
-    return toJson(root)
-}
-
 /** sing-box config: keep the user's file, add a local mixed inbound (and a TUN inbound when asked). */
 private fun singBoxConfigText(file: File, tun: Boolean, port: Int): String {
     val root = LinkedHashMap(loadJsonMap(file.readText()))
@@ -852,32 +656,10 @@ private fun singBoxConfigText(file: File, tun: Boolean, port: Int): String {
         "type" to "tun", "tag" to "novax-tun", "address" to listOf("172.19.0.1/30"),
         "auto_route" to true, "strict_route" to true, "stack" to "mixed",
     )
-    val localProxy = kept.firstOrNull { inbound ->
-        inbound["type"]?.toString()?.lowercase() in setOf("mixed", "http", "socks") &&
-            (inbound["listen"] == null || inbound["listen"].toString() in setOf("127.0.0.1", "localhost", "::1", "0.0.0.0", "::"))
-    }
-    val ipInboundTag = if (localProxy != null) {
-        localProxy["tag"]?.toString()?.takeIf { it.isNotBlank() }
-    } else {
-        added += linkedMapOf(
-            "type" to "mixed", "tag" to "novax-ip-in", "listen" to "127.0.0.1", "listen_port" to port,
-        )
-        "novax-ip-in"
-    }
+    if (kept.isEmpty()) added += linkedMapOf(
+        "type" to "mixed", "tag" to "novax-in", "listen" to "127.0.0.1", "listen_port" to port,
+    )
     root["inbounds"] = kept + added
-    if (ipInboundTag != null) {
-        val outbounds = (root["outbounds"] as? List<*>)?.filterIsInstance<Map<*, *>>().orEmpty()
-        val preferred = (root["route"] as? Map<*, *>)?.get("final")?.toString()?.takeIf { it.isNotBlank() }
-            ?: outbounds.firstOrNull { it["tag"]?.toString()?.lowercase() !in setOf("direct", "block") }?.get("tag")?.toString()
-        if (!preferred.isNullOrBlank()) {
-            val route = ((root["route"] as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value }
-                ?: emptyMap()).toMutableMap()
-            val rules = (route["rules"] as? List<*>)?.toMutableList() ?: mutableListOf()
-            rules.add(0, linkedMapOf("inbound" to listOf(ipInboundTag), "outbound" to preferred))
-            route["rules"] = rules
-            root["route"] = route
-        }
-    }
     if (tun) {
         val route = ((root["route"] as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value } ?: emptyMap()).toMutableMap()
         route.putIfAbsent("auto_detect_interface", true)
@@ -909,13 +691,12 @@ private fun validate(file: File, engine: Engine) {
     }
 }
 
-internal class CoreRunner {
+private class CoreRunner {
     private var process: Process? = null
     private val home = File(System.getProperty("user.home"), ".novax").apply { mkdirs() }
     private val proxyBackup = File(home, "windows-proxy-backup.txt")
     private val proxyKey = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"
 
-    @Synchronized
     private fun installBundledCore(engine: Engine): File {
         val name = when (engine) {
             Engine.XRAY, Engine.WIREGUARD -> "xray.exe"
@@ -929,49 +710,6 @@ internal class CoreRunner {
         target.parentFile.mkdirs()
         stream.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
         return target
-    }
-
-    /** Measures real HTTPS latency through the selected Xray outbound, not just the TCP handshake. */
-    fun probeXray(config: File, proxyPort: Int): Long {
-        val binary = installBundledCore(Engine.XRAY)
-        val log = File(home, "probe-xray-$proxyPort.log")
-        val probe = ProcessBuilder(binary.absolutePath, "run", "-c", config.absolutePath)
-            .directory(config.absoluteFile.parentFile ?: home)
-            .redirectErrorStream(true)
-            .redirectOutput(log)
-            .start()
-        try {
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-            var ready = false
-            while (System.nanoTime() < deadline) {
-                if (!probe.isAlive) {
-                    val detail = log.takeIf { it.isFile }?.readText()?.takeLast(2500).orEmpty()
-                    error("هستهٔ تست متوقف شد: ${detail.ifBlank { log.absolutePath }}")
-                }
-                ready = runCatching {
-                    Socket().use { it.connect(InetSocketAddress("127.0.0.1", proxyPort), 120) }
-                    true
-                }.getOrDefault(false)
-                if (ready) break
-                Thread.sleep(45)
-            }
-            check(ready) { "پروکسی آزمایشی در زمان مقرر آماده نشد." }
-            val started = System.nanoTime()
-            val connection = (java.net.URL("https://www.gstatic.com/generate_204").openConnection(
-                java.net.Proxy(java.net.Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", proxyPort))
-            ) as java.net.HttpURLConnection)
-            connection.connectTimeout = 2_500
-            connection.readTimeout = 2_500
-            connection.instanceFollowRedirects = false
-            try {
-                val code = connection.responseCode
-                check(code in 200..399) { "تست HTTP پاسخ نامعتبر داد: $code" }
-                return (System.nanoTime() - started) / 1_000_000
-            } finally { connection.disconnect() }
-        } finally {
-            probe.destroy()
-            if (!probe.waitFor(1, TimeUnit.SECONDS)) probe.destroyForcibly()
-        }
     }
 
     /** Runs a short validation command and fails with the core's own message if it rejects the config. */
@@ -1000,27 +738,22 @@ internal class CoreRunner {
             Engine.WIREGUARD -> "config-wireguard.json"
         })
         when (engine) {
-            Engine.CLASH -> {
+            Engine.CLASH -> if (tun) {
                 @Suppress("UNCHECKED_CAST")
                 val root = Yaml().load<MutableMap<String, Any?>>(mihomoYamlText(config))
-                if (root["mixed-port"] == null && root["port"] == null && root["socks-port"] == null) {
-                    root["mixed-port"] = port
-                }
-                if (tun) {
-                    @Suppress("UNCHECKED_CAST")
-                    val tunConfig = (root["tun"] as? MutableMap<String, Any?>) ?: linkedMapOf<String, Any?>().also { root["tun"] = it }
-                    tunConfig["enable"] = true
-                    tunConfig.putIfAbsent("stack", "system")
-                    tunConfig.putIfAbsent("auto-route", true)
-                    tunConfig.putIfAbsent("strict-route", true)
-                    check(isAdministrator()) { "برای TUN برنامه را با Run as administrator اجرا کنید." }
-                }
+                @Suppress("UNCHECKED_CAST")
+                val tunConfig = (root["tun"] as? MutableMap<String, Any?>) ?: linkedMapOf<String, Any?>().also { root["tun"] = it }
+                tunConfig["enable"] = true
+                tunConfig.putIfAbsent("stack", "system")
+                tunConfig.putIfAbsent("auto-route", true)
+                tunConfig.putIfAbsent("strict-route", true)
                 target.writeText(Yaml().dump(root))
-            }
-            Engine.XRAY -> target.writeText(xrayConfigText(config, port))
+                check(isAdministrator()) { "حالت TUN به دسترسی مدیر (Administrator) نیاز دارد. روی NovaX راست‌کلیک کن و «Run as administrator» را بزن، یا کلید حالت TUN را خاموش کن." }
+            } else target.writeText(mihomoYamlText(config))
+            Engine.XRAY -> Files.copy(config.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
             Engine.SINGBOX -> {
                 target.writeText(singBoxConfigText(config, tun, port))
-                if (tun) check(isAdministrator()) { "برای TUN برنامه را با Run as administrator اجرا کنید." }
+                if (tun) check(isAdministrator()) { "حالت TUN به دسترسی مدیر (Administrator) نیاز دارد. روی NovaX راست‌کلیک کن و «Run as administrator» را بزن، یا کلید حالت TUN را خاموش کن." }
             }
             Engine.WIREGUARD -> target.writeText(wireGuardXrayConfig(config.readText(), port))
         }
@@ -1105,321 +838,3 @@ internal class CoreRunner {
         check(p.waitFor(10, TimeUnit.SECONDS) && p.exitValue() == 0) { "تنظیم پراکسی Windows ناموفق بود: $output" }
     }
 }
-
-
-internal data class DesktopSubscription(val id: String, val name: String, val url: String)
-internal data class DesktopNode(
-    val id: String, val name: String, val raw: String, val kind: String,
-    val host: String, val port: Int,
-)
-
-internal object DesktopSubscriptionStore {
-    private val home get() = File(System.getProperty("user.home"), ".novax").apply { mkdirs() }
-    private val subscriptionsFile get() = File(home, "subscriptions.txt")
-    private fun nodeFile(id: String) = File(File(home, "subscriptions"), "$id.txt")
-    private val encoder get() = Base64.getUrlEncoder().withoutPadding()
-    private val decoder get() = Base64.getUrlDecoder()
-    private fun enc(value: String) = encoder.encodeToString(value.toByteArray(Charsets.UTF_8))
-    private fun dec(value: String) = String(decoder.decode(value), Charsets.UTF_8)
-
-    fun loadSubscriptions(): List<DesktopSubscription> = runCatching {
-        subscriptionsFile.readLines().mapNotNull { line ->
-            val p = line.split('\t')
-            if (p.size != 3) null else DesktopSubscription(dec(p[0]), dec(p[1]), dec(p[2]))
-        }
-    }.getOrDefault(emptyList())
-
-    private fun saveSubscriptions(items: List<DesktopSubscription>) {
-        subscriptionsFile.writeText(items.joinToString("\n") { "${enc(it.id)}\t${enc(it.name)}\t${enc(it.url)}" })
-    }
-
-    fun loadSelected(items: List<DesktopSubscription>): String =
-        runCatching { File(home, "selected-subscription.txt").readText().trim() }.getOrNull()
-            ?.takeIf { id -> items.any { it.id == id } } ?: items.firstOrNull()?.id.orEmpty()
-
-    fun saveSelected(id: String) { File(home, "selected-subscription.txt").writeText(id) }
-
-    fun addSubscription(items: List<DesktopSubscription>, name: String, url: String): Pair<List<DesktopSubscription>, DesktopSubscription> {
-        val existing = items.firstOrNull { it.url == url }
-        if (existing != null) return items to existing
-        val sub = DesktopSubscription(java.util.UUID.randomUUID().toString(), name.ifBlank { runCatching { java.net.URI(url).host }.getOrDefault(url) }, url)
-        val next = items + sub
-        saveSubscriptions(next)
-        return next to sub
-    }
-
-    fun moveSubscription(items: List<DesktopSubscription>, id: String, direction: Int): List<DesktopSubscription> {
-        val next = items.toMutableList()
-        val from = next.indexOfFirst { it.id == id }
-        if (from < 0) return items
-        val to = (from + direction.coerceIn(-1, 1)).coerceIn(0, next.lastIndex)
-        if (from == to) return items
-        val entry = next.removeAt(from)
-        next.add(to, entry)
-        saveSubscriptions(next)
-        return next
-    }
-
-    fun deleteSubscription(items: List<DesktopSubscription>, id: String): List<DesktopSubscription> {
-        val next = items.filterNot { it.id == id }
-        saveSubscriptions(next)
-        nodeFile(id).delete()
-        return next
-    }
-
-    fun loadNodes(id: String): List<DesktopNode> = runCatching {
-        nodeFile(id).readLines().mapNotNull { line: String ->
-            val p = line.split('\t')
-            if (p.size != 6) null else DesktopNode(dec(p[0]), dec(p[1]), dec(p[2]), dec(p[3]), dec(p[4]), p[5].toIntOrNull() ?: 0)
-        }
-    }.getOrDefault(emptyList())
-
-    private fun saveNodes(id: String, nodes: List<DesktopNode>) {
-        nodeFile(id).parentFile.mkdirs()
-        nodeFile(id).writeText(nodes.joinToString("\n") {
-            listOf(enc(it.id), enc(it.name), enc(it.raw), enc(it.kind), enc(it.host), it.port.toString()).joinToString("\t")
-        })
-    }
-
-    fun refresh(sub: DesktopSubscription): List<DesktopNode> {
-        val connection = java.net.URL(sub.url).openConnection() as java.net.HttpURLConnection
-        connection.connectTimeout = 8_000
-        connection.readTimeout = 15_000
-        connection.setRequestProperty("User-Agent", "NovaX/1.0")
-        val bytes = try {
-            require(connection.responseCode in 200..299) { "سرور اشتراک پاسخ معتبر نداد: " + connection.responseCode }
-            connection.inputStream.use { input ->
-                val out = java.io.ByteArrayOutputStream()
-                val buffer = ByteArray(16_384)
-                var total = 0
-                while (true) {
-                    val n = input.read(buffer)
-                    if (n < 0) break
-                    total += n
-                    require(total <= 8_000_000) { "اشتراک بیش از حد بزرگ است" }
-                    out.write(buffer, 0, n)
-                }
-                out.toByteArray()
-            }
-        } finally { connection.disconnect() }
-        var body = bytes.toString(Charsets.UTF_8).trim().removePrefix("\uFEFF")
-        if (!body.contains("://")) {
-            val compact = body.filterNot(Char::isWhitespace)
-            body = runCatching { String(Base64.getMimeDecoder().decode(compact), Charsets.UTF_8).trim() }
-                .recoverCatching { String(Base64.getUrlDecoder().decode(compact), Charsets.UTF_8).trim() }
-                .getOrDefault(body)
-        }
-        val parsed = parseNodes(body).distinctBy { it.raw }
-        require(parsed.isNotEmpty()) { "هیچ کانفیگ قابل پشتیبانی در اشتراک پیدا نشد" }
-        val previous = loadNodes(sub.id).associateBy { it.raw }
-        val nodes = parsed.map { fresh -> previous[fresh.raw]?.let { fresh.copy(id = it.id) } ?: fresh }
-        saveNodes(sub.id, nodes)
-        return nodes
-    }
-
-    private fun parseNodes(body: String): List<DesktopNode> {
-        val yamlRoot = runCatching { org.yaml.snakeyaml.Yaml().load<Any>(body) as? Map<*, *> }.getOrNull()
-        val isMihomoProfile = yamlRoot != null && (
-            (yamlRoot["proxies"] as? List<*>)?.isNotEmpty() == true ||
-            (yamlRoot["proxy-providers"] as? Map<*, *>)?.isNotEmpty() == true ||
-            (yamlRoot["proxy-groups"] as? List<*>)?.isNotEmpty() == true
-        )
-        if (isMihomoProfile) {
-            return listOf(DesktopNode(java.util.UUID.randomUUID().toString(), "پروفایل کامل Mihomo", body, "yaml", "Mihomo", 0))
-        }
-        val links = Regex("(?i)(?:vless|vmess|trojan|ss)://[^\\s<>\\\"']+").findAll(body)
-            .map { it.value.trim().trimEnd(',', ';') }.distinct().toList()
-        if (links.isNotEmpty()) return links.mapNotNull { parseShare(it) }
-        val ext = when {
-            body.startsWith("{") || body.startsWith("[") -> "json"
-            body.contains("[Interface]", true) && body.contains("[Peer]", true) -> "conf"
-            else -> "yaml"
-        }
-        val name = if (ext == "yaml") "اشتراک کامل Mihomo" else if (ext == "conf") "WireGuard" else "کانفیگ JSON"
-        val (host, port) = runCatching {
-            val root = org.yaml.snakeyaml.Yaml().load<Any>(body) as? Map<*, *> ?: emptyMap<Any, Any>()
-            val outs = root["outbounds"] as? List<*> ?: emptyList<Any>()
-            val out = outs.filterIsInstance<Map<*, *>>().firstOrNull()
-            (out?.get("server")?.toString() ?: "کانفیگ") to ((out?.get("server_port") as? Number)?.toInt() ?: 0)
-        }.getOrDefault("کانفیگ" to 0)
-        return listOf(DesktopNode(java.util.UUID.randomUUID().toString(), name, body, ext, host, port))
-    }
-
-    private fun parseShare(link: String): DesktopNode? = runCatching {
-        val scheme = link.substringBefore("://").lowercase()
-        var host = ""
-        var port = 443
-        var name = ""
-        when (scheme) {
-            "vmess" -> {
-                val raw = link.substringAfter("://").substringBefore('#')
-                val decoded = String(Base64.getMimeDecoder().decode(raw.filterNot(Char::isWhitespace)), Charsets.UTF_8)
-                val m = org.yaml.snakeyaml.Yaml().load<Any>(decoded) as Map<*, *>
-                host = m["add"]?.toString().orEmpty()
-                port = m["port"]?.toString()?.toIntOrNull() ?: 443
-                name = m["ps"]?.toString().orEmpty()
-            }
-            "vless", "trojan" -> {
-                val u = java.net.URI(link.substringBefore('#'))
-                host = u.host.orEmpty()
-                port = if (u.port > 0) u.port else 443
-                name = link.substringAfter('#', "").let { java.net.URLDecoder.decode(it, "UTF-8") }
-            }
-            "ss" -> {
-                val body = link.substringAfter("://").substringBefore('#').substringBefore('?')
-                val endpoint = body.substringAfterLast('@', "")
-                if (endpoint.isNotBlank()) {
-                    val u = java.net.URI("ss://x@$endpoint")
-                    host = u.host.orEmpty(); port = if (u.port > 0) u.port else 443
-                } else {
-                    val decoded = String(Base64.getMimeDecoder().decode(body), Charsets.UTF_8)
-                    val ep = decoded.substringAfterLast('@')
-                    val u = java.net.URI("ss://x@$ep")
-                    host = u.host.orEmpty(); port = if (u.port > 0) u.port else 443
-                }
-                name = link.substringAfter('#', "").let { java.net.URLDecoder.decode(it, "UTF-8") }
-            }
-        }
-        require(host.isNotBlank() && port in 1..65535)
-        DesktopNode(java.util.UUID.randomUUID().toString(), name.ifBlank { "$host:$port" }, link, "share", host, port)
-    }.getOrNull()
-
-    fun materializeShare(link: String, localPort: Int): File {
-        val node = parseShare(link) ?: error("کانفیگ اشتراک قابل تبدیل نیست")
-        return materialize(node, localPort)
-    }
-
-    fun materialize(node: DesktopNode, localPort: Int): File {
-        val ext = when (node.kind) { "yaml" -> "yaml"; "conf" -> "conf"; "json" -> "json"; else -> "json" }
-        val dir = File(home, "subscription-configs").apply { mkdirs() }
-        val file = File(dir, node.id + "." + ext)
-        val content = if (node.kind == "share") shareToXray(node.raw, localPort) else node.raw
-        file.writeText(content)
-        return file
-    }
-
-    private fun shareToXray(link: String, localPort: Int): String {
-        val scheme = link.substringBefore("://").lowercase()
-        val q = linkedMapOf<String, String>()
-        fun decode(v: String) = runCatching { java.net.URLDecoder.decode(v, "UTF-8") }.getOrDefault(v)
-        fun query(raw: String) { raw.split('&').filter { it.isNotBlank() }.forEach { q[it.substringBefore('=')] = decode(it.substringAfter('=', "")) } }
-        var host = ""; var port = 443; var name = ""
-        var user = ""; var password = ""; var method = "aes-128-gcm"
-        var network = "tcp"; var security = "none"; var sni = ""; var wsHost = ""; var path = ""; var service = ""; var flow = ""; var fp = "chrome"; var pbk = ""; var sid = ""; var spx = ""; var alpn = ""; var mode = ""; var allowInsecure = false
-        if (scheme == "vmess") {
-            val decoded = String(Base64.getMimeDecoder().decode(link.substringAfter("://").substringBefore('#').filterNot(Char::isWhitespace)), Charsets.UTF_8)
-            val m = org.yaml.snakeyaml.Yaml().load<Any>(decoded) as Map<*, *>
-            host = m["add"]?.toString().orEmpty(); port = m["port"]?.toString()?.toIntOrNull() ?: 443
-            user = m["id"]?.toString().orEmpty(); name = m["ps"]?.toString().orEmpty()
-            network = m["net"]?.toString()?.ifBlank { "tcp" } ?: "tcp"
-            security = if (m["tls"]?.toString() == "tls") "tls" else "none"
-            sni = m["sni"]?.toString().orEmpty(); wsHost = m["host"]?.toString().orEmpty(); path = m["path"]?.toString().orEmpty()
-            method = m["scy"]?.toString()?.ifBlank { "auto" } ?: "auto"
-            alpn = m["alpn"]?.toString().orEmpty()
-            allowInsecure = m["allowInsecure"]?.toString() in listOf("1", "true")
-        } else if (scheme == "ss") {
-            val body = link.substringAfter("://").substringBefore('#').substringBefore('?')
-            val auth = body.substringBeforeLast('@', "")
-            val endpoint = body.substringAfterLast('@')
-            val creds = if (auth.isNotBlank()) {
-                val decoded = if (auth.contains(':')) auth else String(Base64.getMimeDecoder().decode(auth), Charsets.UTF_8)
-                decoded
-            } else {
-                val decoded = String(Base64.getMimeDecoder().decode(body), Charsets.UTF_8)
-                decoded.substringBeforeLast('@')
-            }
-            method = creds.substringBefore(':'); password = creds.substringAfter(':')
-            val uri = java.net.URI("ss://x@" + endpoint)
-            host = uri.host.orEmpty(); port = if (uri.port > 0) uri.port else 443
-            name = link.substringAfter('#', "").let { decode(it) }
-        } else {
-            val uri = java.net.URI(link.substringBefore('#'))
-            host = uri.host.orEmpty(); port = if (uri.port > 0) uri.port else 443
-            user = decode(uri.rawUserInfo.orEmpty())
-            name = link.substringAfter('#', "").let { decode(it) }
-            val rawQuery = uri.rawQuery.orEmpty()
-            query(rawQuery)
-            network = q["type"] ?: "tcp"; security = q["security"] ?: if (scheme == "trojan") "tls" else "none"
-            sni = q["sni"] ?: q["peer"].orEmpty(); wsHost = q["host"].orEmpty(); path = q["path"].orEmpty()
-            service = q["serviceName"].orEmpty(); flow = q["flow"].orEmpty(); fp = q["fp"] ?: "chrome"
-            pbk = q["pbk"].orEmpty(); sid = q["sid"].orEmpty(); spx = q["spx"].orEmpty()
-            alpn = q["alpn"].orEmpty(); mode = q["mode"].orEmpty()
-            allowInsecure = q["allowInsecure"] in listOf("1", "true") || q["insecure"] in listOf("1", "true") || q["skip-cert-verify"] == "true"
-            password = user
-        }
-        require(host.isNotBlank() && port in 1..65535)
-        val stream = linkedMapOf<String, Any>("network" to network, "security" to security)
-        if (security == "tls") stream["tlsSettings"] = linkedMapOf<String, Any>(
-            "serverName" to sni.ifBlank { host }, "allowInsecure" to allowInsecure, "fingerprint" to fp,
-        )
-        if (security == "reality") stream["realitySettings"] = linkedMapOf<String, Any>(
-            "serverName" to sni.ifBlank { host }, "fingerprint" to fp, "publicKey" to pbk, "shortId" to sid, "spiderX" to spx,
-        )
-        if (security == "tls" && alpn.isNotBlank()) {
-            @Suppress("UNCHECKED_CAST")
-            (stream["tlsSettings"] as? MutableMap<String, Any>)?.set("alpn", alpn.split(',').map(String::trim))
-        }
-        if (network == "ws") stream["wsSettings"] = linkedMapOf<String, Any>(
-            "path" to path, "headers" to if (wsHost.isBlank()) emptyMap<String, String>() else mapOf("Host" to wsHost),
-        )
-        if (network == "grpc") stream["grpcSettings"] = linkedMapOf<String, Any>("serviceName" to service.ifBlank { path })
-        if (network == "xhttp") stream["xhttpSettings"] = linkedMapOf<String, Any>("path" to path, "host" to wsHost, "mode" to mode.ifBlank { "auto" })
-        val outbound: Map<String, Any> = when (scheme) {
-            "vless" -> linkedMapOf(
-                "tag" to "proxy", "protocol" to "vless",
-                "settings" to linkedMapOf("vnext" to listOf(linkedMapOf(
-                    "address" to host, "port" to port,
-                    "users" to listOf(linkedMapOf("id" to user, "encryption" to "none", "flow" to flow)),
-                ))),
-                "streamSettings" to stream,
-            )
-            "trojan" -> linkedMapOf(
-                "tag" to "proxy", "protocol" to "trojan",
-                "settings" to linkedMapOf("servers" to listOf(linkedMapOf("address" to host, "port" to port, "password" to password))),
-                "streamSettings" to stream,
-            )
-            "vmess" -> linkedMapOf(
-                "tag" to "proxy", "protocol" to "vmess",
-                "settings" to linkedMapOf("vnext" to listOf(linkedMapOf(
-                    "address" to host, "port" to port,
-                    "users" to listOf(linkedMapOf("id" to user, "alterId" to 0, "security" to method)),
-                ))),
-                "streamSettings" to stream,
-            )
-            "ss" -> linkedMapOf(
-                "tag" to "proxy", "protocol" to "shadowsocks",
-                "settings" to linkedMapOf("servers" to listOf(linkedMapOf("address" to host, "port" to port, "method" to method, "password" to password))),
-            )
-            else -> error("پروتکل اشتراک پشتیبانی نمی‌شود")
-        }
-        val root = linkedMapOf<String, Any>(
-            "log" to mapOf("loglevel" to "warning"),
-            "inbounds" to listOf(
-                mapOf("tag" to "socks-in", "listen" to "127.0.0.1", "port" to localPort + 1, "protocol" to "socks", "settings" to mapOf("auth" to "noauth", "udp" to true)),
-                mapOf("tag" to "http-in", "listen" to "127.0.0.1", "port" to localPort, "protocol" to "http", "settings" to emptyMap<String, Any>()),
-            ),
-            "outbounds" to listOf(outbound, mapOf("tag" to "direct", "protocol" to "freedom")),
-            "routing" to mapOf("domainStrategy" to "AsIs"),
-        )
-        return jsonEncode(root)
-    }
-
-    private fun jsonEncode(value: Any?): String = when (value) {
-        null -> "null"
-        is String -> "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r") + "\""
-        is Number, is Boolean -> value.toString()
-        is Map<*, *> -> value.entries.joinToString(",", "{", "}") { jsonEncode(it.key.toString()) + ":" + jsonEncode(it.value) }
-        is Iterable<*> -> value.joinToString(",", "[", "]") { jsonEncode(it) }
-        else -> jsonEncode(value.toString())
-    }
-
-    fun ping(node: DesktopNode): Long {
-        if (node.host.isBlank() || node.port !in 1..65535) return -1
-        return runCatching {
-            val started = System.nanoTime()
-            Socket().use { it.connect(InetSocketAddress(node.host, node.port), 1_200) }
-            (System.nanoTime() - started) / 1_000_000
-        }.getOrDefault(-1)
-    }
-}
-

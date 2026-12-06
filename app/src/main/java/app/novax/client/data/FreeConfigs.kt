@@ -29,8 +29,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.coroutineContext
 
 /**
- * Collects public free configs from independent Iranian and global subscription lists,
- * tests each candidate once, and streams responsive results.
+ * Collects public free configs from community lists and Telegram collectors
+ * (Iran-focused and global), tests each candidate once, and streams working results.
  *
  * Cancel anytime via coroutine cancellation. There is no hard maximum of kept configs.
  */
@@ -38,9 +38,9 @@ object FreeConfigs {
     const val SUB_URL = "novax://free"
     const val SUB_NAME = "کانفیگ رایگان"
 
-    /** Public Iranian and global config feeds. Unavailable sources are skipped. */
+    /** Community lists: Telegram collectors + Iran-oriented + global aggregators. Offline sources are skipped. */
     val SOURCES = listOf(
-        // Public mixed and protocol-specific feeds
+        // Telegram collectors (Iran-focused)
         "https://raw.githubusercontent.com/yebekhe/TelegramV2rayCollector/main/sub/normal/mix",
         "https://raw.githubusercontent.com/yebekhe/TelegramV2rayCollector/main/sub/base64/mix",
         "https://raw.githubusercontent.com/yebekhe/TelegramV2rayCollector/main/sub/normal/vless",
@@ -86,9 +86,17 @@ object FreeConfigs {
         "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/top100.txt",
     )
 
+    /** Public Telegram channels read through the t.me web preview (no Telegram app or login needed). */
+    val TELEGRAM_CHANNELS = listOf(
+        "v2ray_configs_pool", "VmessProtocol", "mypremium98", "ConfigsHub", "DailyV2RY",
+        "Free_Nettm", "v2rayngvpn", "FreakConfig", "PrivateVPNs", "V2Ray_Alpha",
+        "Outline_Vpn", "iSegaro", "proxy_mtm", "vpn_ioss", "AzadNet_Config",
+    )
+    val TELEGRAM_SOURCES: List<String> get() = TELEGRAM_CHANNELS.map { "https://t.me/s/$it" }
+
     /** One-tap free subscriptions (added to the Subscriptions section and refreshed like any other). */
     val FREE_SUBS = listOf(
-        "ترکیبی ایران • منبع عمومی" to "https://raw.githubusercontent.com/yebekhe/TelegramV2rayCollector/main/sub/normal/mix",
+        "ترکیبی ایران (Telegram Collector)" to "https://raw.githubusercontent.com/yebekhe/TelegramV2rayCollector/main/sub/normal/mix",
         "ایران • میلاد طحانیان" to "https://raw.githubusercontent.com/miladtahanian/Config-Collector/main/mixed_iran.txt",
         "جهانی • mahdibland" to "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/sub_merge.txt",
         "جهانی • ALIILAPRO" to "https://raw.githubusercontent.com/ALIILAPRO/v2rayNG-Config/main/sub.txt",
@@ -111,7 +119,45 @@ object FreeConfigs {
     private const val MAX_LATENCY_MS = 3_500L
     private const val TCP_TIMEOUT_MS = 2_000
 
-    private fun download(url: String): String = downloadOnce(url)
+    /** t.me is often filtered; try its mirror domains before giving up. */
+    private fun download(url: String): String {
+        if (!url.startsWith("https://t.me/s/")) return downloadOnce(url)
+        val path = url.removePrefix("https://t.me/")
+        val proxy = telegramProxy.trim().trimEnd('/')
+        if (proxy.startsWith("http")) {
+            val name = path.removePrefix("s/")
+            runCatching {
+                var b = downloadOnce("$proxy/?c=$name")
+                if (b.contains("tgme_widget")) {
+                    var all = b
+                    repeat(3) {
+                        val oldest = Regex("data-post=\"[^/\"]+/(\\d+)\"").findAll(b).map { it.groupValues[1].toLong() }.minOrNull() ?: return@repeat
+                        b = runCatching { downloadOnce("$proxy/?c=$name&before=$oldest") }.getOrDefault("")
+                        all += b
+                    }
+                    return all
+                }
+            }
+        }
+        var last: Exception? = null
+        for (h in listOf("t.me", "telegram.me", "telegram.dog", "tx.me")) {
+            try {
+                var b = downloadOnce("https://$h/$path")
+                if (!b.contains("tgme_widget")) continue
+                // older posts: ?before=<oldest id>, up to 3 extra pages
+                var all = b
+                repeat(3) {
+                    val oldest = Regex("data-post=\"[^/\"]+/(\\d+)\"").findAll(b).map { it.groupValues[1].toLong() }.minOrNull() ?: return@repeat
+                    b = runCatching { downloadOnce("https://$h/$path?before=$oldest") }.getOrDefault("")
+                    all += b
+                }
+                return all
+            } catch (e: Exception) { last = e }
+        }
+        throw last ?: java.io.IOException("empty telegram page")
+    }
+
+    @Volatile var telegramProxy: String = ""
 
     private fun downloadOnce(url: String): String {
         val c = URL(url).openConnection() as HttpURLConnection
@@ -134,9 +180,17 @@ object FreeConfigs {
         }
     }
 
+    private val LINK_RE = Regex("(?:vless|vmess|trojan|ss)://[^\\s<>\"']+")
 
     private fun parse(body: String): List<Profile> {
         var text = body.trim().removePrefix("\uFEFF")
+        if (text.contains("tgme_widget")) {
+            // Telegram web preview: pull links out of the HTML.
+            val plain = text.replace(Regex("<br\\s*/?>"), "\n").replace(Regex("<[^>]+>"), "\n")
+                .replace("&amp;", "&").replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">")
+                .replace(Regex("&#(\\d+);")) { m -> m.groupValues[1].toInt().toChar().toString() }
+            return LINK_RE.findAll(plain).mapNotNull { LinkParser.parseLine(it.value) }.toList()
+        }
         if (!text.contains("://")) {
             text = runCatching { String(Base64.decode(text, Base64.DEFAULT), Charsets.UTF_8) }.getOrNull()
                 ?: runCatching { String(Base64.decode(text, Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8) }.getOrNull()
@@ -164,18 +218,15 @@ object FreeConfigs {
     ): List<Pair<Profile, Long>> = withContext(Dispatchers.IO) {
         val sourceDone = AtomicInteger(0)
         onProgress("آماده‌سازی دریافت از ${sources.size} منبع…")
-        val sourceSemaphore = Semaphore(8)
         val lists = coroutineScope {
             sources.mapIndexed { index, url ->
                 async {
-                    sourceSemaphore.withPermit {
-                        ensureActive()
-                        val parsed = runCatching { parse(runInterruptible { download(url) }) }.getOrDefault(emptyList())
-                        ensureActive()
-                        val done = sourceDone.incrementAndGet()
-                        onProgress("دریافت منابع: $done از ${sources.size} • ${parsed.size} کانفیگ از منبع ${index + 1}")
-                        parsed
-                    }
+                    ensureActive()
+                    val parsed = runCatching { parse(runInterruptible { download(url) }) }.getOrDefault(emptyList())
+                    ensureActive()
+                    val done = sourceDone.incrementAndGet()
+                    onProgress("دریافت منابع: $done از ${sources.size} • ${parsed.size} کانفیگ از منبع ${index + 1}")
+                    parsed
                 }
             }.awaitAll()
         }

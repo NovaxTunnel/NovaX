@@ -18,7 +18,6 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.Text
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.*
 import androidx.compose.ui.text.style.TextOverflow
@@ -36,6 +35,14 @@ import app.novax.client.core.CoreBridge
 import app.novax.client.data.Store
 
 private val FINGERPRINTS = listOf("chrome", "firefox", "safari", "ios", "android", "edge", "random", "randomized")
+private val DNS_PRESETS = listOf(
+    "DNS 1" to "https://1.1.1.1/dns-query",
+    "DNS 2" to "https://8.8.8.8/dns-query",
+    "DNS 3" to "https://9.9.9.9/dns-query",
+    "DNS 4" to "https://94.140.14.14/dns-query",
+    "DNS 5" to "https://free.shecan.ir/dns-query",
+    "DNS 6" to "https://dns.electrotm.org/dns-query",
+)
 private val FRAG_PRESETS = listOf(
     "Soft" to Triple("tlshello", "10-20", "10-20"),
     "Medium" to Triple("tlshello", "50-100", "10-30"),
@@ -68,42 +75,6 @@ fun SettingsScreen(onPickApps: () -> Unit) {
                         ) { if (on) Icon(Icons.Rounded.Check, null, tint = Color.White) }
                         Spacer(Modifier.height(4.dp))
                         Text(p.name, color = if (on) TextHi else TextLo, fontSize = 11.sp)
-                    }
-                }
-            }
-            Text("سبک ترکیب رنگ", color = TextLo, fontSize = 12.sp)
-            ChipRow(listOf("تک‌رنگ", "دورنگ", "سه‌رنگ"), st.paletteStyle - 1) { i ->
-                upd { it.copy(paletteStyle = i + 1) }
-            }
-            val buttonSwatches = listOf(
-                "پیش‌فرض" to 0L,
-                "بنفش" to 0xFF7C5CFF.toLong(),
-                "آبی" to 0xFF3B82F6.toLong(),
-                "فیروزه‌ای" to 0xFF14B8A6.toLong(),
-                "سبز" to 0xFF22C55E.toLong(),
-                "نارنجی" to 0xFFFB923C.toLong(),
-                "صورتی" to 0xFFEC4899.toLong(),
-                "قرمز" to 0xFFEF4444.toLong(),
-                "سفید" to 0xFFF1F5FF.toLong(),
-            )
-            listOf(
-                "connect" to "اتصال",
-                "scan_free" to "اسکن کانفیگ رایگان",
-                "free_sub_add" to "افزودن اشتراک رایگان",
-                "refresh_sources" to "به‌روزرسانی منابع",
-            ).forEach { (key, label) ->
-                Text("رنگ دکمه: $label", color = TextLo, fontSize = 12.sp)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    buttonSwatches.forEach { (name, value) ->
-                        val selected = (st.buttonColors[key] ?: 0L) == value
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable {
-                            upd { current -> current.copy(buttonColors = if (value == 0L) current.buttonColors - key else current.buttonColors + (key to value)) }
-                        }) {
-                            Box(Modifier.size(32.dp).clip(CircleShape)
-                                .background(if (value == 0L) Brush.linearGradient(listOf(Violet, Cyan)) else Brush.linearGradient(listOf(Color(value.toInt()), Color(value.toInt()))))
-                                .border(if (selected) 3.dp else 1.dp, if (selected) Color.White else Color.White.copy(alpha = 0.25f), CircleShape))
-                            Text(name, color = if (selected) TextHi else TextLo, fontSize = 10.sp)
-                        }
                     }
                 }
             }
@@ -144,7 +115,10 @@ fun SettingsScreen(onPickApps: () -> Unit) {
             }
             SwitchRow(stringResource(R.string.sniffing), stringResource(R.string.sniffing_desc), st.sniffing) { v -> upd { it.copy(sniffing = v) } }
             Text(stringResource(R.string.remote_dns), color = TextLo, fontSize = 12.sp)
-            NovaField(st.remoteDns, { v -> upd { it.copy(remoteDns = v.trim()) } }, "DoH URL")
+            ChipRow(DNS_PRESETS.map { it.first }, DNS_PRESETS.indexOfFirst { it.second == st.remoteDns }) { i ->
+                upd { it.copy(remoteDns = DNS_PRESETS[i].second) }
+            }
+            NovaField(st.remoteDns, { v -> upd { it.copy(remoteDns = v) } }, "DoH URL")
         }
 
         SectionCard(R.string.sec_routing, Icons.Rounded.AltRoute) {
@@ -154,7 +128,7 @@ fun SettingsScreen(onPickApps: () -> Unit) {
             val modes = listOf(R.string.per_app_off, R.string.per_app_only, R.string.per_app_bypass).map { stringResource(it) }
             ChipRow(modes, st.perAppMode) { i -> upd { it.copy(perAppMode = i) } }
             AnimatedVisibility(st.perAppMode != 0) {
-                NovaChip(stringResource(R.string.choose_apps, st.apps.size), true, onClick = onPickApps)
+                NovaChip(stringResource(R.string.choose_apps, st.apps.size), true, onPickApps)
             }
         }
 
@@ -174,7 +148,7 @@ fun SettingsScreen(onPickApps: () -> Unit) {
             SwitchRow(stringResource(R.string.block_ads), stringResource(R.string.block_ads_desc), st.blockAds) { v -> upd { it.copy(blockAds = v) } }
             NovaField(st.directDomains, { v -> upd { it.copy(directDomains = v) } }, stringResource(R.string.direct_domains), hint = stringResource(R.string.domains_hint))
             NovaField(st.blockDomains, { v -> upd { it.copy(blockDomains = v) } }, stringResource(R.string.block_domains), hint = stringResource(R.string.domains_hint))
-            NovaField(st.domesticDns, { v -> upd { it.copy(domesticDns = v.trim()) } }, stringResource(R.string.domestic_dns))
+            NovaField(st.domesticDns, { v -> upd { it.copy(domesticDns = v) } }, stringResource(R.string.domestic_dns))
         }
 
         SectionCard(R.string.sec_about, Icons.Rounded.Info) {

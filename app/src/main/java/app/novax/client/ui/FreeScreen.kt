@@ -7,11 +7,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -25,6 +23,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.novax.client.data.CleanIp
+import app.novax.client.data.IpResult
+import app.novax.client.data.FreeConfigs
 import app.novax.client.data.RemoteSources
 import app.novax.client.data.Store
 import kotlinx.coroutines.CancellationException
@@ -32,33 +33,23 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 @Composable
-fun FreeScreen(onOpenServers: () -> Unit) {
+fun FreeScreen(onOpenServers: () -> Unit, onToggle: () -> Unit = {}) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val subs by Store.subs.collectAsStateWithLifecycle()
-    val appSettings by Store.settings.collectAsStateWithLifecycle()
     var scanSource by remember { mutableStateOf<List<String>?>(null) }
-    var scanTitle by remember { mutableStateOf("") }
-    var subsOpen by remember { mutableStateOf(true) }
-    var subList by remember { mutableStateOf(RemoteSources.subscriptions(ctx)) }
-    var refreshing by remember { mutableStateOf(false) }
     var busyUrl by remember { mutableStateOf<String?>(null) }
-    fun reload() { subList = RemoteSources.subscriptions(ctx) }
-    fun toast(message: String) = Toast.makeText(ctx, message, Toast.LENGTH_SHORT).show()
-
-    LaunchedEffect(Unit) {
-        if (RemoteSources.refresh(ctx)) reload()
-    }
+    var subList by remember { mutableStateOf(RemoteSources.subscriptions(ctx)) }
+    fun toast(m: String) = Toast.makeText(ctx, m, Toast.LENGTH_SHORT).show()
+    LaunchedEffect(Unit) { if (RemoteSources.refresh(ctx)) subList = RemoteSources.subscriptions(ctx) }
 
     Column(
         Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Text("رایگان", color = TextHi, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp))
-        Text("فقط دو ابزار در دسترس است: اسکن و آزمایش کانفیگ‌های عمومی، و اشتراک‌های رایگان آماده.", color = TextLo, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp))
 
-        FreeMethod(Icons.Rounded.Search, "۱) اسکن کانفیگ‌های رایگان", "از منابع عمومی ایرانی و جهانی دریافت می‌کند، موارد تکراری و نامعتبر را کنار می‌گذارد و کانفیگ‌های پاسخ‌گو را جدا می‌کند.", "شروع اسکن", appSettings.buttonColors["scan_free"]?.let { Color(it.toInt()) }) {
-            scanTitle = "اسکن کانفیگ‌های عمومی"
+        FreeMethod(Icons.Rounded.Search, "کانفیگ رایگان", "از ده‌ها لیست عمومی می‌گردد، کانفیگ‌ها را تست می‌کند و فقط سالم‌ها را نگه می‌دارد. نتیجه در بخش «سرورها» ذخیره می‌شود.", "شروع اسکن") {
             scanSource = RemoteSources.listSources(ctx)
         }
 
@@ -67,52 +58,35 @@ fun FreeScreen(onOpenServers: () -> Unit) {
                 IconBadge(Icons.Rounded.Link)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("۲) اشتراک‌های رایگان آماده", color = TextHi, fontWeight = FontWeight.SemiBold)
-                    Text("منبع را اضافه و همان‌جا دریافت یا به‌روزرسانی کن؛ کانفیگ‌های قبلی تا دریافت نتیجهٔ معتبر حفظ می‌شوند.", color = TextLo, fontSize = 12.sp)
-                }
-                IconButton(onClick = { subsOpen = !subsOpen }) {
-                    Icon(if (subsOpen) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = Cyan)
+                    Text("اشتراک‌های رایگان آماده", color = TextHi, fontWeight = FontWeight.SemiBold)
+                    Text("با یک لمس به بخش اشتراک‌ها اضافه می‌شوند و خودکار به‌روز می‌شوند.", color = TextLo, fontSize = 12.sp)
                 }
             }
-            if (subsOpen) {
-                if (refreshing) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Mint)
-                subList.forEach { (name, url) ->
-                    val added = subs.any { it.url == url }
-                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(name, color = TextHi, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        if (busyUrl == url) CircularProgressIndicator(Modifier.size(20.dp), color = Cyan, strokeWidth = 2.dp)
-                        else NovaChip(if (added) "به‌روزرسانی" else "افزودن", true, customColor = appSettings.buttonColors["free_sub_add"]?.let { Color(it.toInt()) }, onClick = {
-                            if (busyUrl != null) return@NovaChip
-                            scope.launch {
-                                busyUrl = url
-                                try {
-                                    val (sub, isNew) = Store.addFreeSubscription(name, url)
-                                    val count = Store.refreshSub(sub)
-                                    toast(if (count > 0) "$count کانفیگ از «$name» دریافت شد" else "کانفیگ جدیدی دریافت نشد؛ موارد قبلی حفظ شدند")
-                                    if (isNew && count > 0) onOpenServers()
-                                } catch (e: Exception) {
-                                    toast("دریافت ناموفق بود: ${e.message ?: "خطای شبکه"}")
-                                } finally { busyUrl = null }
-                            }
-                        })
+            subList.forEach { (name, url) ->
+                val added = subs.any { it.url == url }
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(name, color = TextHi, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (busyUrl == url) CircularProgressIndicator(Modifier.size(20.dp), color = Cyan, strokeWidth = 2.dp)
+                    else NovaChip(if (added) "اضافه شده ✓" else "افزودن", !added) {
+                        if (busyUrl != null) return@NovaChip
+                        scope.launch {
+                            busyUrl = url
+                            try {
+                                val (sub, isNew) = Store.addFreeSubscription(name, url)
+                                val n = Store.refreshSub(sub)
+                                toast(if (n > 0) "$n سرور از «$name» دریافت شد" else "سروری پیدا نشد")
+                                if (isNew && n > 0) onOpenServers()
+                            } catch (_: Exception) { toast("دریافت ناموفق بود؛ اینترنت را بررسی کن") }
+                            busyUrl = null
+                        }
                     }
                 }
-                Spacer(Modifier.height(6.dp))
-                NovaChip(if (refreshing) "در حال به‌روزرسانی…" else "به‌روزرسانی فهرست منابع", false, customColor = appSettings.buttonColors["refresh_sources"]?.let { Color(it.toInt()) }, onClick = {
-                    if (!refreshing) scope.launch {
-                        refreshing = true
-                        val ok = RemoteSources.refresh(ctx)
-                        reload()
-                        toast(if (ok) "فهرست منابع به‌روز شد" else "به‌روزرسانی آنلاین ممکن نشد")
-                        refreshing = false
-                    }
-                })
             }
         }
         Spacer(Modifier.height(8.dp))
     }
 
-    scanSource?.let { sources -> FreeScanDialog(scanTitle, sources, onOpenServers) { scanSource = null } }
+    scanSource?.let { src -> FreeScanDialog("کانفیگ رایگان", src, onOpenServers) { scanSource = null } }
 }
 
 @Composable
@@ -123,7 +97,7 @@ private fun IconBadge(icon: ImageVector) {
 }
 
 @Composable
-private fun FreeMethod(icon: ImageVector, title: String, desc: String, action: String, actionColor: Color?, onClick: () -> Unit) {
+private fun FreeMethod(icon: ImageVector, title: String, desc: String, action: String, onClick: () -> Unit) {
     GlassCard(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconBadge(icon)
@@ -134,7 +108,7 @@ private fun FreeMethod(icon: ImageVector, title: String, desc: String, action: S
             }
         }
         Spacer(Modifier.height(10.dp))
-        NovaChip(action, true, customColor = actionColor, onClick = onClick)
+        NovaChip(action, true, onClick)
     }
 }
 
@@ -160,7 +134,7 @@ private fun FreeScanDialog(title: String, sources: List<String>, onOpenServers: 
         title = { Text(title, color = TextHi) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("فقط مواردی که آزمایش اولیه را با موفقیت رد کنند برای افزودن پیشنهاد می‌شوند؛ نتیجه به شبکه و سرور مقصد هم بستگی دارد.", color = TextLo, fontSize = 12.sp)
+                Text("این کانفیگ‌ها توسط ما رد یا تأیید نمی‌شوند.", color = Amber, fontSize = 13.sp)
                 if (running) {
                     Text(status.ifBlank { "در حال آماده‌سازی…" }, color = TextHi, fontSize = 13.sp)
                     LinearProgressIndicator(Modifier.fillMaxWidth(), color = Mint, trackColor = Color.White.copy(alpha = 0.10f))

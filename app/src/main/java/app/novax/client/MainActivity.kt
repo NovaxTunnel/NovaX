@@ -42,6 +42,12 @@ class MainActivity : ComponentActivity() {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
 
+        Store.restartVpn = {
+            NovaVpnService.stop(this)
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                if (Store.selectedProfile() != null && VpnService.prepare(this) == null) NovaVpnService.start(this)
+            }, 900)
+        }
         setContent { NovaTheme { NovaApp(onToggle = ::toggle) } }
     }
 

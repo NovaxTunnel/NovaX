@@ -222,9 +222,6 @@ class NovaVpnService : VpnService() {
 
     private fun finish() {
         Store.speed.value = 0L to 0L
-        Store.total.value = 0L to 0L
-        Store.outboundTraffic.value = emptyMap()
-        Store.connectedSince.value = 0L
         stopForeground(STOP_FOREGROUND_REMOVE)
         getSystemService(NotificationManager::class.java).cancel(NID)
         stopSelf()
@@ -255,10 +252,6 @@ class NovaVpnService : VpnService() {
         cleanupCore()
         scope.cancel()
         getSystemService(NotificationManager::class.java).cancel(NID)
-        Store.speed.value = 0L to 0L
-        Store.total.value = 0L to 0L
-        Store.outboundTraffic.value = emptyMap()
-        Store.connectedSince.value = 0L
         if (Store.vpn.value !is VpnState.Error) Store.vpn.value = VpnState.Disconnected
         super.onDestroy()
     }

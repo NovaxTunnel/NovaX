@@ -15,6 +15,8 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import app.novax.client.data.IpInfo
+import app.novax.client.data.UpdateCheck
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,10 +35,6 @@ import app.novax.client.core.VpnState
 import app.novax.client.core.fmtBytes
 import app.novax.client.core.fmtDuration
 import app.novax.client.data.Store
-import app.novax.client.data.IpDetails
-import app.novax.client.data.IpLookup
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -55,22 +53,6 @@ fun HomeScreen(onToggle: () -> Unit, onOpenServers: () -> Unit) {
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
 
     val s = state
-    var ipDetails by remember { mutableStateOf<IpDetails?>(null) }
-    var ipLoading by remember { mutableStateOf(false) }
-    LaunchedEffect(s is VpnState.Connected) {
-        if (s is VpnState.Connected) {
-            ipDetails = null
-            ipLoading = true
-            try {
-                ipDetails = withContext(Dispatchers.IO) { IpLookup.fetch() }
-            } finally {
-                ipLoading = false
-            }
-        } else {
-            ipLoading = false
-            ipDetails = null
-        }
-    }
     val statusText: String
     val statusColor: Color
     when (s) {
@@ -94,7 +76,7 @@ fun HomeScreen(onToggle: () -> Unit, onOpenServers: () -> Unit) {
         }
 
         Spacer(Modifier.height(20.dp))
-        ConnectButton(s, onToggle, st.buttonColors["connect"]?.let { Color(it.toInt()) })
+        ConnectButton(s, onToggle)
         Spacer(Modifier.height(8.dp))
 
         Text(statusText, color = statusColor, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 8, overflow = TextOverflow.Ellipsis)
@@ -103,24 +85,9 @@ fun HomeScreen(onToggle: () -> Unit, onOpenServers: () -> Unit) {
             Text(fmtDuration(now - since), color = TextLo, fontSize = 15.sp)
         }
 
-        if (s is VpnState.Connected) {
-            Spacer(Modifier.height(14.dp))
-            GlassCard(Modifier.fillMaxWidth()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("IP عمومی", color = TextLo, fontSize = 12.sp)
-                        Text(
-                            if (ipLoading) "در حال دریافت..." else ipDetails?.ip ?: "در دسترس نیست",
-                            color = TextHi, fontSize = 17.sp, fontWeight = FontWeight.SemiBold
-                        )
-                        if (ipDetails != null) {
-                            Text(ipDetails!!.country, color = TextLo, fontSize = 12.sp)
-                        }
-                    }
-                    Text(ipDetails?.flag?.ifBlank { "🌐" } ?: "🌐", fontSize = 30.sp)
-                }
-            }
-        }
+        Spacer(Modifier.height(14.dp))
+        IpCard(s is VpnState.Connected)
+        UpdateBanner()
         Spacer(Modifier.height(14.dp))
         GlassCard(Modifier.fillMaxWidth(), onClick = onOpenServers) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -207,7 +174,7 @@ private fun StatCard(modifier: Modifier, icon: androidx.compose.ui.graphics.vect
 }
 
 @Composable
-private fun ConnectButton(state: VpnState, onClick: () -> Unit, customColor: Color?) {
+private fun ConnectButton(state: VpnState, onClick: () -> Unit) {
     val on = state is VpnState.Connected
     val busy = state is VpnState.Connecting
     val inf = rememberInfiniteTransition(label = "pulse")
@@ -216,11 +183,11 @@ private fun ConnectButton(state: VpnState, onClick: () -> Unit, customColor: Col
         animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart),
         label = "p",
     )
-    val color by animateColorAsState(if (on) Mint else if (busy) Amber else (customColor ?: Violet), label = "c")
+    val color by animateColorAsState(if (on) Mint else if (busy) Amber else Violet, label = "c")
     val grad = when {
         on -> listOf(Mint, Cyan)
         busy -> listOf(Amber, Rose)
-        else -> listOf(customColor ?: Violet, Cyan)
+        else -> listOf(Violet, Cyan)
     }
     Box(Modifier.size(270.dp), contentAlignment = Alignment.Center) {
         if (on || busy) {
@@ -239,5 +206,52 @@ private fun ConnectButton(state: VpnState, onClick: () -> Unit, customColor: Col
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Rounded.PowerSettingsNew, null, tint = Color.White, modifier = Modifier.size(64.dp)) }
+    }
+}
+
+@Composable
+private fun IpCard(connected: Boolean) {
+    val real by IpInfo.real.collectAsStateWithLifecycle()
+    val cur by IpInfo.current.collectAsStateWithLifecycle()
+    LaunchedEffect(connected) {
+        if (connected) { delay(2500); IpInfo.refresh(true) } else IpInfo.refresh(false)
+    }
+    val c = cur
+    val r = real
+    val (color, label) = when {
+        c == null -> Color.White to "مشخص نشد"
+        !connected -> Color.White to "قبل از اتصال"
+        r != null && c.ip == r.ip -> Amber to "مخفی نشده"
+        c.cc.equals("IR", true) -> Rose to "خروجی ایران؛ بد"
+        else -> Mint to "عالی؛ مخفی شد"
+    }
+    GlassCard(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(12.dp).clip(RoundedCornerShape(6.dp)).background(color))
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("IP شما", color = TextLo, fontSize = 12.sp)
+                Text(c?.ip ?: "—", color = TextHi, fontWeight = FontWeight.SemiBold)
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(label, color = color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                if (c != null && c.cc.isNotBlank()) Text(c.cc, color = TextLo, fontSize = 11.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpdateBanner() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var up by remember { mutableStateOf<UpdateCheck.Update?>(null) }
+    LaunchedEffect(Unit) { up = UpdateCheck.latest() }
+    up?.let { u ->
+        Spacer(Modifier.height(10.dp))
+        GlassCard(Modifier.fillMaxWidth(), onClick = {
+            runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u.url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }) {
+            Text("نسخهٔ جدید ${u.tag} آماده است؛ برای دانلود لمس کن", color = Cyan, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        }
     }
 }

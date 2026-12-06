@@ -68,8 +68,6 @@ data class AppSettings(
     val blockDomains: String = "",
     val theme: Int = 0,
     val glow: Boolean = true,
-    val paletteStyle: Int = 2, // 1 monochrome, 2 dual-tone, 3 tri-tone
-    val buttonColors: Map<String, Long> = emptyMap(),
 )
 
 fun splitList(s: String): List<String> =

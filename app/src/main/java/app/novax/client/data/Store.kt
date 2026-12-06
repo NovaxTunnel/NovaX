@@ -12,7 +12,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -30,7 +29,6 @@ object Store {
     val freeStatus = MutableStateFlow("")
     val freeFound = MutableStateFlow<List<Pair<Profile, Long>>>(emptyList())
     val expandedSubs = MutableStateFlow<Map<String, Boolean>>(emptyMap())
-    val selectedSubId = MutableStateFlow<String?>(null)
     val selectedId = MutableStateFlow<String?>(null)
     val settings = MutableStateFlow(AppSettings())
     val pings = MutableStateFlow<Map<String, Long>>(emptyMap())
@@ -86,8 +84,6 @@ object Store {
         profiles.value = loadProfiles()
         subs.value = loadSubs()
         expandedSubs.value = loadExpandedSubs()
-        selectedSubId.value = sp.getString("selected_subscription", null)?.takeIf { id -> id == "__local__" || subs.value.any { it.id == id } }
-            ?: subs.value.firstOrNull()?.id ?: "__local__"
         selectedId.value = sp.getString("selected", null)
         migrateFragmentDefault()
         settings.value = loadSettings()
@@ -104,7 +100,14 @@ object Store {
     fun selectedProfile(): Profile? =
         profiles.value.firstOrNull { it.id == selectedId.value } ?: profiles.value.firstOrNull()
 
-    fun select(id: String) { selectedId.value = id; sp.edit().putString("selected", id).apply() }
+    /** Set by MainActivity: restarts the tunnel so a config switched mid-connection takes effect. */
+    var restartVpn: (() -> Unit)? = null
+
+    fun select(id: String) {
+        val changed = selectedId.value != id
+        selectedId.value = id; sp.edit().putString("selected", id).apply()
+        if (changed && vpn.value is VpnState.Connected) restartVpn?.invoke()
+    }
 
     fun addProfiles(list: List<Profile>): Int {
         val fresh = list.filter { candidate ->
@@ -136,24 +139,6 @@ object Store {
         return s
     }
 
-    fun selectSubscription(id: String) {
-        selectedSubId.value = id
-        sp.edit().putString("selected_subscription", id).apply()
-    }
-
-    fun moveSubscription(id: String, direction: Int) {
-        if (direction == 0) return
-        val list = subs.value.toMutableList()
-        val from = list.indexOfFirst { it.id == id }
-        if (from < 0) return
-        val to = (from + direction.coerceIn(-1, 1)).coerceIn(0, list.lastIndex)
-        if (from == to) return
-        val item = list.removeAt(from)
-        list.add(to, item)
-        subs.value = list
-        saveSubs()
-    }
-
     fun setSubscriptionExpanded(id: String, expanded: Boolean) {
         expandedSubs.value = expandedSubs.value + (id to expanded)
         saveExpandedSubs()
@@ -175,12 +160,13 @@ object Store {
 
     /** Discover into a temporary batch. Nothing is written to the user's server list yet. */
     suspend fun discoverFree(sources: List<String> = emptyList()): List<Pair<Profile, Long>> = withContext(Dispatchers.IO) {
+        FreeConfigs.telegramProxy = RemoteSources.telegramProxy(appCtx)
         freeFound.value = emptyList()
         try {
             FreeConfigs.fetchAndTest(
                 ctx = appCtx,
                 st = settings.value,
-                sources = sources.ifEmpty { RemoteSources.listSources(appCtx) },
+                sources = sources.ifEmpty { RemoteSources.listSources(appCtx) + RemoteSources.telegramUrls(appCtx) },
                 onProgress = { freeStatus.value = it },
                 onWorking = { profile, ms ->
                     freeFound.update { current ->
@@ -217,6 +203,37 @@ object Store {
         return addSub(name, url) to true
     }
 
+    /**
+     * Registers a free Cloudflare WARP device. With [endpoints] of size > 1 every endpoint is tested
+     * through the core and the fastest one is kept (falls back to the first when testing is unavailable).
+     */
+    suspend fun addWarp(endpoints: List<String>): Pair<Int, String> = withContext(Dispatchers.IO) {
+        val first = endpoints.first()
+        val conf = Warp.generate(first)
+        fun profileFor(ep: String) = LinkParser.parseAny(conf.replace("Endpoint = $first", "Endpoint = $ep")).firstOrNull()
+        var best = first
+        if (endpoints.size > 1) {
+            val real = runCatching { CoreBridge.init(appCtx); CoreBridge.hasRealDelay() }.getOrDefault(false)
+            if (real) {
+                val dir = CoreBridge.assetsDir(appCtx)
+                val url = settings.value.pingUrl.ifBlank { "https://www.gstatic.com/generate_204" }
+                val scored = coroutineScope {
+                    endpoints.map { ep ->
+                        async {
+                            val ms = runCatching {
+                                CoreBridge.measureDelay(ConfigBuilder.build(profileFor(ep)!!, settings.value, dir, forTest = true), url)
+                            }.getOrDefault(-1L)
+                            ep to ms
+                        }
+                    }.awaitAll()
+                }
+                scored.filter { it.second > 0 }.minByOrNull { it.second }?.let { best = it.first }
+            }
+        }
+        val parsed = LinkParser.parseAny(conf.replace("Endpoint = $first", "Endpoint = $best")).map { it.copy(name = "WARP • $best") }
+        addProfiles(parsed) to best
+    }
+
     fun discardFreeBatch() {
         freeFound.value = emptyList()
         freeStatus.value = ""
@@ -241,20 +258,11 @@ object Store {
     suspend fun refreshSub(sub: Subscription): Int = withContext(Dispatchers.IO) {
         if (sub.url == FreeConfigs.SUB_URL) return@withContext refreshFree()
         val body = fetch(sub.url)
-        val parsedRaw = LinkParser.parseAny(body).distinctBy { it.link }
-        if (parsedRaw.isEmpty()) return@withContext 0
-
-        // Reuse IDs for unchanged links and keep the selected server stable across refreshes.
-        val previous = profiles.value.filter { it.subId == sub.id }.associateBy { it.link }
-        val parsed = parsedRaw.map { fresh ->
-            (previous[fresh.link]?.let { fresh.copy(id = it.id) } ?: fresh).copy(subId = sub.id)
-        }
-        val oldSelected = selectedProfile()
-        val merged = profiles.value.filterNot { it.subId == sub.id } + parsed
-        profiles.value = merged
-        val keep = oldSelected?.let { selected -> merged.firstOrNull { it.link == selected.link } }
-            ?: merged.firstOrNull { it.id == selectedId.value }
-            ?: merged.firstOrNull()
+        val parsed = LinkParser.parseAny(body).map { it.copy(subId = sub.id) }
+        if (parsed.isEmpty()) return@withContext 0
+        val oldLink = selectedProfile()?.link
+        profiles.value = profiles.value.filter { it.subId != sub.id } + parsed
+        val keep = profiles.value.firstOrNull { it.link == oldLink } ?: profiles.value.firstOrNull()
         selectedId.value = keep?.id
         saveProfiles()
         parsed.size
@@ -267,8 +275,15 @@ object Store {
         return c.inputStream.bufferedReader().use { it.readText() }
     }
 
-    /** Test the requested set concurrently with bounded parallelism. */
-    suspend fun pingProfiles(ids: Collection<String>? = null) = pingBatch(ids)
+    /** Big groups (> 50 servers) are tested 10 at a time so the phone and the list stay responsive. */
+    suspend fun pingProfiles(ids: Collection<String>? = null) {
+        val targets = if (ids == null) profiles.value else profiles.value.filter { it.id in ids }
+        if (targets.size <= 50) return pingBatch(ids)
+        val all = targets.map { it.id }
+        pings.update { it - all.toSet() }
+        pingQuality.update { it - all.toSet() }
+        for (chunk in all.chunked(10)) pingBatch(chunk)
+    }
 
     private suspend fun pingBatch(ids: Collection<String>?) = coroutineScope {
         val targets = if (ids == null) profiles.value else profiles.value.filter { it.id in ids }
@@ -283,9 +298,10 @@ object Store {
         val st = settings.value
         val coreReal = runCatching { CoreBridge.init(appCtx); CoreBridge.hasRealDelay() }.getOrDefault(false)
         val real = coreReal
-        val sem = Semaphore(if (real) 24 else 32)
-        val externalSem = Semaphore(8)
+        val sem = Semaphore(if (real) 16 else 24)
+        val externalSem = Semaphore(4)
         val pingUrl = st.pingUrl.ifBlank { "https://www.gstatic.com/generate_204" }
+        val clean = st.cleanIp.trim()
         val dir = CoreBridge.assetsDir(appCtx)
         targets.map { p ->
             async(Dispatchers.IO) {
@@ -297,12 +313,13 @@ object Store {
                     val latency = when {
                         p.type == "clash" -> externalSem.withPermit { MihomoBridge.probe(appCtx, p.link, dir, pingUrl) }
                         p.type == "singbox" -> externalSem.withPermit { SingBoxBridge.probe(appCtx, p.link, pingUrl) }
-                        real || p.type == "wireguard" -> withTimeoutOrNull(5_000) {
-                            runCatching {
-                                CoreBridge.measureDelay(ConfigBuilder.build(p, st, dir, forTest = true), pingUrl)
-                            }.getOrDefault(-1L)
-                        } ?: -1L
-                        else -> tcpPing(p.address, p.port)
+                        real || p.type == "wireguard" -> runCatching {
+                            CoreBridge.measureDelay(ConfigBuilder.build(p, st, dir, forTest = true), pingUrl)
+                        }.getOrDefault(-1L)
+                        else -> {
+                            val host = if (clean.isNotEmpty() && p.type != "json") clean else p.address
+                            tcpPing(host, p.port)
+                        }
                     }
                     val successful = latency > 0
                     val quality = PingQuality(
@@ -331,7 +348,7 @@ object Store {
         if (host.isBlank() || port <= 0) return -1
         return try {
             val t0 = System.nanoTime()
-            Socket().use { it.connect(InetSocketAddress(host, port), 1400) }
+            Socket().use { it.connect(InetSocketAddress(host, port), 3000) }
             (System.nanoTime() - t0) / 1_000_000
         } catch (e: Exception) { -1 }
     }
@@ -403,9 +420,8 @@ object Store {
         .put("bridgeUdp", bridgeUdp).put("bridgeFallback", bridgeFallback).put("bridgeDomains", bridgeDomains)
         .put("blockQuic", blockQuic).put("blockAds", blockAds).put("sniffing", sniffing).put("muxConcurrency", muxConcurrency)
         .put("logLevel", logLevel).put("sortByPing", sortByPing).put("autoBest", autoBest).put("realPing", realPing)
-        .put("pingUrl", pingUrl).put("autoReconnect", autoReconnect).put("notifSpeed", notifSpeed).put("domesticDns", domesticDns)
-        .put("directDomains", directDomains).put("blockDomains", blockDomains).put("theme", theme).put("glow", glow)
-        .put("paletteStyle", paletteStyle).put("buttonColors", JSONObject().apply { buttonColors.forEach { (k, v) -> put(k, v) } })
+        .put("pingUrl", pingUrl).put("autoReconnect", autoReconnect).put("notifSpeed", notifSpeed)
+        .put("domesticDns", domesticDns).put("directDomains", directDomains).put("blockDomains", blockDomains).put("theme", theme).put("glow", glow)
 
     private fun loadSettings(): AppSettings {
         val j = try { JSONObject(sp.getString("settings", "{}")!!) } catch (e: Exception) { JSONObject() }
@@ -450,8 +466,6 @@ object Store {
             blockDomains = j.optString("blockDomains", d.blockDomains),
             theme = j.optInt("theme", d.theme),
             glow = j.optBoolean("glow", d.glow),
-            paletteStyle = j.optInt("paletteStyle", d.paletteStyle).coerceIn(1, 3),
-            buttonColors = j.optJSONObject("buttonColors")?.let { obj -> buildMap { val keys = obj.keys(); while (keys.hasNext()) { val key = keys.next(); put(key, obj.optLong(key)) } } } ?: emptyMap(),
         )
     }
 }

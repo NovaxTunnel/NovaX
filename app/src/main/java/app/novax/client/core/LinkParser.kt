@@ -56,8 +56,7 @@ object LinkParser {
         val hasProviders = !(root["proxy-providers"] as? Map<*, *>).isNullOrEmpty()
         val nodes = parseClashYaml(text)
         if (nodes.isEmpty()) return listOf(full)
-        // Keep the original Mihomo document even when every node can be flattened.
-        // Flattening can silently drop protocol options, DNS, rules, providers and proxy groups.
+        if (nodes.size >= total && !hasProviders) return nodes
         return nodes + full.copy(name = "Clash / Mihomo · کامل")
     }
 
@@ -318,9 +317,6 @@ object LinkParser {
     fun parseLine(raw: String): Profile? {
         val line = raw.trim()
         if (line.isEmpty()) return null
-        if (line.startsWith("hysteria2://", true) || line.startsWith("hy2://", true) || line.startsWith("tuic://", true)) {
-            return parseSingBoxShare(line)
-        }
         val spec = try { toSpec(line) } catch (e: Exception) { null } ?: return null
         if (spec.address.isBlank()) return null
         return Profile(
@@ -329,36 +325,6 @@ object LinkParser {
             line, spec.type, spec.address, spec.port,
         )
     }
-
-    private fun parseSingBoxShare(link: String): Profile? = runCatching {
-        val scheme = link.substringBefore("://").lowercase()
-        val u = parseUri(link)
-        require(u.host.isNotBlank() && u.port in 1..65535)
-        val tls = JSONObject().put("enabled", true)
-        u.q["sni"]?.takeIf { it.isNotBlank() }?.let { tls.put("server_name", it) }
-        if (truthy(u.q["allowInsecure"]) || truthy(u.q["insecure"])) tls.put("insecure", true)
-        u.q["alpn"]?.takeIf { it.isNotBlank() }?.let { tls.put("alpn", JSONArray(it.split(",").map(String::trim).filter(String::isNotBlank))) }
-        val type = if (scheme == "tuic") "tuic" else "hysteria2"
-        val outbound = JSONObject().put("type", type).put("tag", "proxy")
-            .put("server", u.host).put("server_port", u.port).put("tls", tls)
-        if (type == "hysteria2") {
-            outbound.put("password", u.user)
-            u.q["obfs"]?.takeIf { it.isNotBlank() }?.let { obfs ->
-                outbound.put("obfs", JSONObject().put("type", obfs).put("password", u.q["obfs-password"].orEmpty()))
-            }
-        } else {
-            outbound.put("uuid", u.user.substringBefore(':'))
-            outbound.put("password", u.user.substringAfter(':', ""))
-            outbound.put("congestion_control", u.q["congestion_control"] ?: "bbr")
-            outbound.put("udp_relay_mode", u.q["udp_relay_mode"] ?: "native")
-            if (truthy(u.q["zero_rtt_handshake"])) outbound.put("zero_rtt_handshake", true)
-        }
-        val config = JSONObject()
-            .put("outbounds", JSONArray().put(outbound).put(JSONObject().put("type", "direct").put("tag", "direct")))
-            .put("route", JSONObject().put("final", "proxy"))
-        val name = u.name.ifBlank { "$type · ${u.host}:${u.port}" }
-        Profile(UUID.randomUUID().toString(), name, config.toString(), "singbox", u.host, u.port)
-    }.getOrNull()
 
     fun toSpec(link: String): Spec? {
         val l = link.trim()

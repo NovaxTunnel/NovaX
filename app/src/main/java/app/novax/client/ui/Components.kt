@@ -6,9 +6,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -110,14 +107,14 @@ fun NovaField(
 }
 
 @Composable
-fun NovaChip(text: String, selected: Boolean, customColor: Color? = null, onClick: () -> Unit) {
+fun NovaChip(text: String, selected: Boolean, onClick: () -> Unit) {
     Text(
         text,
         color = if (selected) Color.White else TextLo,
         fontSize = 13.sp, fontWeight = FontWeight.Medium,
         modifier = Modifier
             .clip(RoundedCornerShape(14.dp))
-            .then(if (selected) Modifier.background(customColor ?: Color.Transparent).let { if (customColor == null) Modifier.background(Accent) else it } else Modifier.background((customColor ?: Violet).copy(alpha = 0.16f)).border(1.dp, (customColor ?: Violet).copy(alpha = 0.40f), RoundedCornerShape(14.dp)))
+            .then(if (selected) Modifier.background(Accent) else Modifier.background(Violet.copy(alpha = 0.16f)).border(1.dp, Violet.copy(alpha = 0.40f), RoundedCornerShape(14.dp)))
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
     )
@@ -178,17 +175,11 @@ fun BottomBar(selected: Int, onSelect: (Int) -> Unit) {
     ) {
         items.forEachIndexed { i, (icon, label) ->
             val sel = i == selected
-            val itemColor = animateColorAsState(
-                targetValue = if (sel) MaterialTheme.colorScheme.primary else Color.Transparent,
-                animationSpec = tween(220),
-                label = "navigation-item-color",
-            ).value
             Row(
                 Modifier
                     .weight(1f)
-                    .animateContentSize(tween(220))
                     .clip(RoundedCornerShape(22.dp))
-                    .background(itemColor)
+                    .then(if (sel) Modifier.background(Accent) else Modifier)
                     .clickable { onSelect(i) }
                     .padding(vertical = 11.dp),
                 horizontalArrangement = Arrangement.Center,

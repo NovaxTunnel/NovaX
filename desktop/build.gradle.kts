@@ -13,11 +13,17 @@ val appVersion = taggedVersion
 
 group = "app.novax"
 version = appVersion
-kotlin { jvmToolchain(17) }
+kotlin {
+    jvmToolchain(17)
+    // Reuse the Android link parser and config builder so Windows and Android behave the same.
+    sourceSets.getByName("main").kotlin.srcDir("../app/src/main/java/app/novax/client/core")
+    sourceSets.getByName("main").kotlin.exclude("**/CoreBridge.kt", "**/MihomoBridge.kt", "**/SingBoxBridge.kt", "**/ProbeSupport.kt")
+}
 dependencies {
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
     implementation("org.yaml:snakeyaml:2.2")
+    implementation("org.json:json:20240303")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
 }
 compose.desktop {
