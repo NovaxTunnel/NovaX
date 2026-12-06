@@ -1,5 +1,7 @@
 package app.novax.client.data
 
+import app.novax.client.core.CheckProxy
+
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
