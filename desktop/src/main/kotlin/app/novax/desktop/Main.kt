@@ -191,6 +191,7 @@ private fun DesktopUi(initialFile: String?) {
                         if (systemProxy) runner.enableSystemProxy(port.toIntOrNull() ?: error("پورت نامعتبر است"))
                     }
                     running = true
+                    connectedSince = System.currentTimeMillis()
                     status = "متصل شد"
                 }
             } catch (e: Exception) {
@@ -231,6 +232,7 @@ private fun DesktopUi(initialFile: String?) {
                             runner.start(engine, cfg, tun, port.toIntOrNull()?.takeIf { it in 1..65535 } ?: 7890, bypassIran)
                             if (systemProxy) runner.enableSystemProxy(port.toIntOrNull() ?: 7890)
                         }
+                        connectedSince = System.currentTimeMillis()
                         status = "اتصال مجدد برقرار شد"
                     } catch (e: Exception) {
                         running = false
@@ -262,6 +264,7 @@ private fun DesktopUi(initialFile: String?) {
                 var upd0 by remember { mutableStateOf<Update.Info?>(null) }
                 LaunchedEffect(running) {
                     ip = null
+                    if (!running) realIp = null
                     var result: Pair<String, String>? = null
                     repeat(5) { attempt ->
                         delay(if (attempt == 0) { if (running) 2500 else 0 } else 1800)
@@ -547,10 +550,10 @@ private fun DesktopUi(initialFile: String?) {
                 Text("عبور مستقیم ایران (در هسته‌های پشتیبانی‌شده)")
             }
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Checkbox(checked = tun, onCheckedChange = { v -> tun = v; links.firstOrNull { it.second.link == selLink }?.let { selectProfile(it.second) } }, enabled = !connecting)
-                Text("حالت TUN: کل ترافیک کامپیوتر از VPN رد می‌شود (با sing-box؛ نیاز به Run as administrator)")
+                Checkbox(checked = tun, onCheckedChange = { v -> tun = v; links.firstOrNull { it.second.link == selLink }?.let { selectProfile(it.second) } }, enabled = !connecting && engine in setOf(Engine.CLASH, Engine.SINGBOX))
+                Text("حالت TUN: کل ترافیک کامپیوتر از VPN رد می‌شود (Mihomo و sing-box؛ نیاز به Run as administrator)")
             }
-            Text("برای TUN باید برنامه را با Run as administrator اجرا کنید. در حالت TUN، ورودی tun در نسخهٔ کاری کانفیگ Mihomo یا sing-box فعال می‌شود. WireGuard با Xray اجرا می‌شود و فقط پراکسی محلی HTTP (پورت بالا) و SOCKS (پورت بعدی) می‌سازد.", style = MaterialTheme.typography.bodySmall)
+            Text("برای TUN باید برنامه را با Run as administrator اجرا کنید. در حالت TUN، مسیر TUN در کانفیگ کاری Mihomo یا sing-box فعال می‌شود. WireGuard با Xray اجرا می‌شود و فقط پراکسی محلی HTTP (پورت بالا) و SOCKS (پورت بعدی) می‌سازد.", style = MaterialTheme.typography.bodySmall)
             }
             if (tab == 3) {
                 var upd by remember { mutableStateOf<Update.Info?>(null) }
