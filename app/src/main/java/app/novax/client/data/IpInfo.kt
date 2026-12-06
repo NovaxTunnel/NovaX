@@ -11,12 +11,6 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.URL
 
-/** Loopback SOCKS port the running core exposes only so the app can ask "what is my exit IP?" through the tunnel. */
-object CheckProxy {
-    @Volatile var port: Int = 0
-    fun allocate(): Int { port = runCatching { ServerSocket(0).use { it.localPort } }.getOrDefault(0); return port }
-}
-
 class IpData(val ip: String, val cc: String)
 
 object IpInfo {
