@@ -74,11 +74,13 @@ object LinkParser {
         val providers = root["proxy-providers"] as? Map<*, *>
         val hasInlineNodes = !proxies.isNullOrEmpty()
         val hasProviders = !providers.isNullOrEmpty()
-        val hasRouting = !groups.isNullOrEmpty() || root["rules"] is List<*> || hasProviders
-        // Keep complete Mihomo documents with groups/rules/providers intact. If a
-        // plain proxy list contains protocols we cannot flatten, the caller may
-        // explicitly retain the original YAML as a native Mihomo profile.
-        if (!(hasInlineNodes || hasProviders) || (!hasRouting && !allowProxyListOnly)) return null
+        val hasGroups = !groups.isNullOrEmpty()
+        val hasRules = (root["rules"] as? List<*>)?.isNotEmpty() == true
+        val hasRouting = hasGroups || hasRules || hasProviders
+        // Preserve routing-only documents too: some subscriptions reference remote
+        // providers or groups without an inline proxies list.
+        if (!(hasInlineNodes || hasProviders || hasGroups || hasRules) ||
+            (!hasRouting && !allowProxyListOnly)) return null
         Profile(
             id = UUID.randomUUID().toString(),
             name = root["name"]?.toString()?.takeIf { it.isNotBlank() } ?: "Clash / Mihomo",
