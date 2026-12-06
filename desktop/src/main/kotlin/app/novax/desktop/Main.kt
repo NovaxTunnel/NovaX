@@ -179,6 +179,35 @@ private fun DesktopUi(initialFile: String?) {
     LaunchedEffect(initialFile) {
         if (initialFile != null && !running) File(initialFile).takeIf { it.isFile }?.let { openConfig(it); if (config != null) addServer(it) }
     }
+    LaunchedEffect(running, autoReconnect) {
+        if (running) {
+            while (running) {
+                delay(1000)
+                if (!runner.isAlive()) {
+                    if (!autoReconnect) {
+                        running = false
+                        status = "اتصال هسته قطع شد."
+                        break
+                    }
+                    val cfg = config ?: break
+                    connecting = true
+                    status = "اتصال قطع شد؛ تلاش برای اتصال مجدد…"
+                    try {
+                        delay(1200)
+                        withContext(Dispatchers.IO) {
+                            runner.start(engine, cfg, tun, port.toIntOrNull()?.takeIf { it in 1..65535 } ?: 7890, bypassIran)
+                            if (systemProxy) runner.enableSystemProxy(port.toIntOrNull() ?: 7890)
+                        }
+                        status = "اتصال مجدد برقرار شد"
+                    } catch (e: Exception) {
+                        running = false
+                        status = "اتصال مجدد ناموفق: ${e.message}"
+                        break
+                    } finally { connecting = false }
+                }
+            }
+        }
+    }
 
     var themeIdx by remember { mutableStateOf(loadTheme()) }
     var tab by remember { mutableStateOf(0) }
