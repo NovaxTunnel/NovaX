@@ -165,7 +165,7 @@ object ConfigBuilder {
             if (s.sniffing) tun.put("sniffing", JSONObject().put("enabled", true)
                 .put("destOverride", arr("http", "tls", "quic")).put("routeOnly", true))
             val inbounds = JSONArray().put(tun)
-            val checkPort = app.novax.client.data.CheckProxy.allocate()
+            val checkPort = CheckProxy.allocate()
             if (checkPort > 0) inbounds.put(JSONObject().put("tag", "ip-check").put("listen", "127.0.0.1").put("port", checkPort)
                 .put("protocol", "socks").put("settings", JSONObject().put("auth", "noauth").put("udp", false)))
             root.put("inbounds", inbounds)

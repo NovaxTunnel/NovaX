@@ -1,6 +1,7 @@
 package app.novax.client.data
 
 import app.novax.client.BuildConfig
+import app.novax.client.core.CheckProxy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
@@ -8,14 +9,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Proxy
-import java.net.ServerSocket
 import java.net.URL
-
-/** Loopback SOCKS port the running core exposes only so the app can ask "what is my exit IP?" through the tunnel. */
-object CheckProxy {
-    @Volatile var port: Int = 0
-    fun allocate(): Int { port = runCatching { ServerSocket(0).use { it.localPort } }.getOrDefault(0); return port }
-}
 
 class IpData(val ip: String, val cc: String)
 
@@ -42,7 +36,12 @@ object IpInfo {
     /** connected=false: direct lookup = the user's real IP. connected=true: lookup through the tunnel. */
     suspend fun refresh(connected: Boolean) = withContext(Dispatchers.IO) {
         if (!connected) {
-            query(null)?.let { real.value = it; current.value = it }
+            current.value = null
+            val direct = query(null)
+            if (direct != null) {
+                real.value = direct
+                current.value = direct
+            }
             return@withContext
         }
         current.value = null

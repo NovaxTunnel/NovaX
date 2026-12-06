@@ -84,8 +84,12 @@ fun ServersScreen() {
             try {
                 val n = Store.refreshSub(sub)
                 toast(if (n > 0) ctx.getString(R.string.updated_n, n) else ctx.getString(R.string.nothing_imported))
-            } catch (e: Exception) { toast(ctx.getString(R.string.update_failed)) }
-            busySub = null
+            } catch (e: Exception) {
+                val reason = e.message?.takeIf { it.isNotBlank() } ?: ctx.getString(R.string.update_failed)
+                Toast.makeText(ctx, "به‌روزرسانی ناموفق: $reason", Toast.LENGTH_LONG).show()
+            } finally {
+                busySub = null
+            }
         }
     }
 
