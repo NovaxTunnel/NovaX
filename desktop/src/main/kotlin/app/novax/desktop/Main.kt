@@ -148,9 +148,13 @@ private fun DesktopUi(initialFile: String?) {
     var nodePings by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var nodesPingBusy by remember { mutableStateOf(false) }
     var themeIdx by remember { mutableStateOf(loadTheme()) }
+    var updateInfo by remember { mutableStateOf<Update.Info?>(null) }
     var tab by remember { mutableStateOf(0) }
     var serverSection by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) {
+        updateInfo = withContext(Dispatchers.IO) { Update.latest() }
+    }
 
     fun chooseSubscription(id: String) {
         selectedSubId = id
@@ -386,6 +390,21 @@ private fun DesktopUi(initialFile: String?) {
     )) {
       Surface(Modifier.fillMaxSize(), color = pal.bg) {
         Column(Modifier.fillMaxSize()) {
+          updateInfo?.let { update ->
+            Row(
+              Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                .clip(RoundedCornerShape(14.dp)).background(pal.primary)
+                .clickable {
+                  runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(update.url)) }
+                }.padding(horizontal = 14.dp, vertical = 11.dp),
+              verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            ) {
+              Column {
+                Text("نسخهٔ جدید ${update.tag} منتشر شده", color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                Text("برای دانلود کلیک کنید", color = Color.White.copy(alpha = 0.88f), style = MaterialTheme.typography.bodySmall)
+              }
+            }
+          }
           Column(
             Modifier.weight(1f).fillMaxWidth()
                 .background(Brush.radialGradient(listOf(pal.primary.copy(alpha = 0.30f), pal.bg)))
@@ -712,13 +731,7 @@ private fun DesktopUi(initialFile: String?) {
                 enter = fadeIn(tween(240)) + slideInHorizontally(tween(260)) { it / 18 },
                 exit = fadeOut(tween(160)) + slideOutHorizontally(tween(180)) { -it / 24 },
             ) {
-                var upd by remember { mutableStateOf<Update.Info?>(null) }
-                LaunchedEffect(Unit) { upd = withContext(Dispatchers.IO) { Update.latest() } }
                 Text("نسخهٔ فعلی: " + Update.currentVersion, style = MaterialTheme.typography.bodySmall)
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                upd?.let { u ->
-                    Button(onClick = { runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(u.url)) } }) { Text("نسخهٔ جدید " + u.tag + " آماده است — دانلود") }
-                }
                 Text("رنگ برنامه", style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     PALETTES.forEachIndexed { i, p ->
@@ -735,7 +748,6 @@ private fun DesktopUi(initialFile: String?) {
   DesktopBottomBar(tab, pal.primary) { tab = it }
       }
     }
-}
 }
 }
 
