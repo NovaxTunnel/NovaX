@@ -33,6 +33,10 @@ import java.nio.file.StandardCopyOption
 import java.util.concurrent.TimeUnit
 import java.util.Base64
 import java.net.InetSocketAddress
+import java.net.HttpURLConnection
+import java.net.ServerSocket
+import java.net.URL
+import org.json.JSONObject
 import java.net.Socket
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -86,6 +90,8 @@ private fun DesktopUi(initialFile: String?) {
     var running by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
     var connectedSince by remember { mutableStateOf<Long?>(null) }
+    var trafficTotal by remember { mutableStateOf(0L to 0L) }
+    var trafficSpeed by remember { mutableStateOf(0L to 0L) }
     var clockNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var tun by remember { mutableStateOf(false) }
     var systemProxy by remember { mutableStateOf(false) }
@@ -96,6 +102,22 @@ private fun DesktopUi(initialFile: String?) {
     var pingStatus by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val runner = remember { CoreRunner() }
+    LaunchedEffect(running) {
+        if (!running) { trafficTotal = 0L to 0L; trafficSpeed = 0L to 0L }
+        else {
+            var previous = withContext(Dispatchers.IO) { runner.queryTrafficTotal() }
+            trafficTotal = 0L to 0L
+            while (running) {
+                delay(1000)
+                val current = withContext(Dispatchers.IO) { runner.queryTrafficTotal() }
+                val up = (current.first - previous.first).coerceAtLeast(0L)
+                val down = (current.second - previous.second).coerceAtLeast(0L)
+                trafficSpeed = up to down
+                trafficTotal = (trafficTotal.first + up) to (trafficTotal.second + down)
+                previous = current
+            }
+        }
+    }
     LaunchedEffect(Unit) { while (true) { clockNow = System.currentTimeMillis(); delay(1000) } }
 
     fun openConfig(candidate: File) {
@@ -270,6 +292,12 @@ private fun DesktopUi(initialFile: String?) {
                     val minutes = (elapsed % 3600) / 60
                     val seconds = elapsed % 60
                     Text("%02d:%02d:%02d".format(hours, minutes, seconds), color = Color(0xFF8B93AD))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        GlassCard { Text("دانلود", color = Color(0xFF22D3EE)); Text(fmtBytes(trafficTotal.second)); Text("↓ \${fmtBytes(trafficSpeed.second)}/s", color = Color(0xFF22D3EE)) }
+                        GlassCard { Text("آپلود", color = Color(0xFF7C5CFF)); Text(fmtBytes(trafficTotal.first)); Text("↑ \${fmtBytes(trafficSpeed.first)}/s", color = Color(0xFF7C5CFF)) }
+                    }
+                    Text("مجموع ترافیک نشست: \${fmtBytes(trafficTotal.first + trafficTotal.second)}", color = Color(0xFF8B93AD), style = MaterialTheme.typography.bodySmall)
+                    if (engine == Engine.XRAY || engine == Engine.WIREGUARD) Text("آمار ترافیک این هسته در نسخه ویندوز از API آن در دسترس نیست.", color = Color(0xFFFBBF24), style = MaterialTheme.typography.bodySmall)
                 }
                 val c = ip
                 val (col, label) = when {
@@ -891,9 +919,14 @@ private fun validate(file: File, engine: Engine) {
 
 private class CoreRunner {
     private var process: Process? = null
+    @Volatile private var controllerPort: Int = 0
+    @Volatile private var controllerSecret: String = ""
+    @Volatile private var lastTraffic: Pair<Long, Long> = 0L to 0L
     private val home = File(System.getProperty("user.home"), ".novax").apply { mkdirs() }
     private val proxyBackup = File(home, "windows-proxy-backup.txt")
     private val proxyKey = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"
+
+    private fun freePort(): Int = ServerSocket(0, 0, java.net.InetAddress.getByName("127.0.0.1")).use { it.localPort }
 
     private fun installBundledCore(engine: Engine): File {
         val name = when (engine) {
@@ -937,6 +970,9 @@ private class CoreRunner {
             Engine.SINGBOX -> "config-singbox.json"
             Engine.WIREGUARD -> "config-wireguard.json"
         })
+        controllerPort = if (engine == Engine.CLASH || engine == Engine.SINGBOX) freePort() else 0
+        controllerSecret = if (controllerPort != 0) java.util.UUID.randomUUID().toString() else ""
+        lastTraffic = 0L to 0L
         when (engine) {
             Engine.CLASH -> if (tun) {
                 @Suppress("UNCHECKED_CAST")
@@ -948,17 +984,27 @@ private class CoreRunner {
                 tunConfig.putIfAbsent("auto-route", true)
                 tunConfig.putIfAbsent("strict-route", true)
                 if (bypassIran) applyMihomoIranDirect(root)
+                root["external-controller"] = "127.0.0.1:$controllerPort"
+                root["secret"] = controllerSecret
                 target.writeText(Yaml().dump(root))
                 check(isAdministrator()) { "حالت TUN به دسترسی مدیر (Administrator) نیاز دارد. روی NovaX راست‌کلیک کن و «Run as administrator» را بزن، یا کلید حالت TUN را خاموش کن." }
             } else {
                 @Suppress("UNCHECKED_CAST")
                 val root = Yaml().load<MutableMap<String, Any?>>(mihomoYamlText(config))
                 if (bypassIran) applyMihomoIranDirect(root)
+                root["external-controller"] = "127.0.0.1:$controllerPort"
+                root["secret"] = controllerSecret
                 target.writeText(Yaml().dump(root))
             }
             Engine.XRAY -> Files.copy(config.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
             Engine.SINGBOX -> {
-                target.writeText(singBoxConfigText(config, tun, port))
+                val root = JSONObject(singBoxConfigText(config, tun, port))
+                val experimental = root.optJSONObject("experimental") ?: JSONObject()
+                experimental.put("clash_api", JSONObject()
+                    .put("external_controller", "127.0.0.1:$controllerPort")
+                    .put("secret", controllerSecret))
+                root.put("experimental", experimental)
+                target.writeText(root.toString(2))
                 if (tun) check(isAdministrator()) { "حالت TUN به دسترسی مدیر (Administrator) نیاز دارد. روی NovaX راست‌کلیک کن و «Run as administrator» را بزن، یا کلید حالت TUN را خاموش کن." }
             }
             Engine.WIREGUARD -> target.writeText(wireGuardXrayConfig(config.readText(), port))
@@ -1005,12 +1051,29 @@ private class CoreRunner {
         powershell("Add-Type -Namespace Win32 -Name Native -MemberDefinition '[DllImport(\"wininet.dll\",SetLastError=true)] public static extern bool InternetSetOption(IntPtr h,int o,IntPtr b,int l);'; [Win32.Native]::InternetSetOption([IntPtr]::Zero,39,[IntPtr]::Zero,0) | Out-Null; [Win32.Native]::InternetSetOption([IntPtr]::Zero,37,[IntPtr]::Zero,0) | Out-Null")
     }
 
+    fun queryTrafficTotal(): Pair<Long, Long> {
+        if (controllerPort == 0 || process?.isAlive != true) return lastTraffic
+        return try {
+            val c = URL("http://127.0.0.1:$controllerPort/connections").openConnection() as HttpURLConnection
+            c.setRequestProperty("Authorization", "Bearer $controllerSecret")
+            c.connectTimeout = 900
+            c.readTimeout = 1500
+            val body = c.inputStream.bufferedReader().use { it.readText() }
+            c.disconnect()
+            val json = JSONObject(body)
+            (json.optLong("uploadTotal") to json.optLong("downloadTotal")).also { lastTraffic = it }
+        } catch (_: Throwable) { lastTraffic }
+    }
+
     fun stop() {
         process?.let { running ->
             running.destroy()
             if (!running.waitFor(3, TimeUnit.SECONDS)) running.destroyForcibly()
         }
         process = null
+        controllerPort = 0
+        controllerSecret = ""
+        lastTraffic = 0L to 0L
         restoreSystemProxy()
     }
 
