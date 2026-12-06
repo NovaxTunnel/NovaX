@@ -282,7 +282,7 @@ object Store {
             require(!lower.startsWith("<!doctype html") && !lower.startsWith("<html")) {
                 "سرور به‌جای محتوای اشتراک، صفحهٔ HTML برگرداند"
             }
-            return body.removePrefix("\\uFEFF")
+            return body.removePrefix("\uFEFF")
         } finally {
             c.disconnect()
         }
