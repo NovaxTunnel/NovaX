@@ -9,9 +9,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.*
 import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
@@ -118,6 +120,7 @@ private fun DesktopUi(initialFile: String?) {
     var config by remember { mutableStateOf<File?>(null) }
     var status by remember { mutableStateOf("یک فایل کانفیگ انتخاب کنید.") }
     var running by remember { mutableStateOf(false) }
+    var connecting by remember { mutableStateOf(false) }
     var tun by remember { mutableStateOf(false) }
     var systemProxy by remember { mutableStateOf(false) }
     var port by remember { mutableStateOf("7890") }
@@ -137,6 +140,7 @@ private fun DesktopUi(initialFile: String?) {
     var nodesPingBusy by remember { mutableStateOf(false) }
     var themeIdx by remember { mutableStateOf(loadTheme()) }
     var tab by remember { mutableStateOf(0) }
+    var serverSection by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
 
     fun chooseSubscription(id: String) {
@@ -161,6 +165,46 @@ private fun DesktopUi(initialFile: String?) {
     }
 
     val runner = remember { CoreRunner() }
+
+    fun toggleConnection() {
+        if (connecting) return
+        if (running) {
+            connecting = true
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) { runner.stop() }
+                    running = false
+                    status = "اتصال قطع شد"
+                } catch (e: Exception) {
+                    status = "قطع اتصال ناموفق بود: ${e.message ?: "خطای نامشخص"}"
+                } finally {
+                    connecting = false
+                }
+            }
+        } else {
+            val selected = config ?: run { status = "ابتدا یک کانفیگ انتخاب کنید"; return }
+            val selectedPort = port.toIntOrNull()?.takeIf { it in 1..65535 }
+                ?: run { status = "پورت نامعتبر است"; return }
+            connecting = true
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        runner.start(engine, selected, tun, selectedPort)
+                        if (systemProxy) runner.enableSystemProxy(selectedPort)
+                    }
+                    running = true
+                    status = "متصل شد"
+                } catch (e: Exception) {
+                    withContext(Dispatchers.IO) { runner.stop() }
+                    running = false
+                    status = "اتصال ناموفق بود: ${e.message ?: "خطای نامشخص"}"
+                } finally {
+                    connecting = false
+                }
+            }
+        }
+    }
+
     LaunchedEffect(running, tun, systemProxy, port, engine, config) {
         if (!running) {
             publicIp = "پس از اتصال نمایش داده می‌شود"
@@ -268,34 +312,41 @@ private fun DesktopUi(initialFile: String?) {
         surfaceVariant = pal.surface, onSurface = Color(0xFFF1F5FF), onBackground = Color(0xFFF1F5FF),
     )) {
       Surface(Modifier.fillMaxSize(), color = pal.bg) {
-        Column(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(pal.primary.copy(alpha = 0.18f), pal.bg))).verticalScroll(rememberScrollState()).padding(24.dp).animateContentSize(tween(240)), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = pal.surface.copy(alpha = 0.96f)),
-            ) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 18.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Box(Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)).background(Brush.linearGradient(listOf(pal.primary, pal.secondary))), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                        Text("N", color = Color.White, style = MaterialTheme.typography.headlineMedium)
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("NovaX", style = MaterialTheme.typography.headlineMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                        Text("اتصال امن و مدیریت کانفیگ‌ها", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF9AA4BF))
-                    }
-                    Surface(shape = RoundedCornerShape(50), color = pal.primary.copy(alpha = 0.16f)) {
-                        Text("Windows", modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp), color = pal.secondary, style = MaterialTheme.typography.labelMedium)
-                    }
+        Column(Modifier.fillMaxSize()) {
+          Column(
+            Modifier.weight(1f).fillMaxWidth()
+                .background(Brush.radialGradient(listOf(pal.primary.copy(alpha = 0.30f), pal.bg)))
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 16.dp)
+                .animateContentSize(tween(240)),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+          ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Box(Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(Brush.linearGradient(listOf(pal.primary, pal.secondary))), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                    Text("ϟ", color = Color.White, fontSize = 22.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
                 }
+                Spacer(Modifier.width(10.dp))
+                Text("NovaX", fontSize = 22.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = Color(0xFFF1F5FF))
             }
-            TabRow(selectedTabIndex = tab, containerColor = pal.surface.copy(alpha = 0.55f), contentColor = pal.secondary) {
-                listOf("اصلی", "اشتراک‌ها", "کانفیگ‌ها", "رایگان", "تنظیمات").forEachIndexed { i, t -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) }) }
+            if (tab == 1) {
+                TabRow(selectedTabIndex = serverSection, containerColor = Color.Transparent, contentColor = pal.secondary) {
+                    Tab(selected = serverSection == 0, onClick = { serverSection = 0 }, text = { Text("اشتراک‌ها") })
+                    Tab(selected = serverSection == 1, onClick = { serverSection = 1 }, text = { Text("کانفیگ‌ها") })
+                }
             }
             AnimatedVisibility(
                 visible = tab == 0,
                 enter = fadeIn(tween(240)) + slideInHorizontally(tween(260)) { it / 18 },
                 exit = fadeOut(tween(160)) + slideOutHorizontally(tween(180)) { -it / 24 },
             ) {
+            DesktopConnectButton(running, connecting, pal.primary, pal.secondary, ::toggleConnection)
+            Text(
+                if (running) "متصل" else if (connecting) "در حال اتصال…" else status,
+                color = if (running) Color(0xFF34D399) else if (connecting) Color(0xFFFBBF24) else Color(0xFF8B93AD),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Engine.values().forEach { e ->
                     FilterChip(engine == e, {
@@ -324,7 +375,7 @@ private fun DesktopUi(initialFile: String?) {
 
             }
             AnimatedVisibility(
-                visible = tab == 1,
+                visible = tab == 1 && serverSection == 0,
                 enter = fadeIn(tween(240)) + slideInHorizontally(tween(260)) { it / 18 },
                 exit = fadeOut(tween(160)) + slideOutHorizontally(tween(180)) { -it / 24 },
             ) {
@@ -333,7 +384,7 @@ private fun DesktopUi(initialFile: String?) {
                     Button(onClick = { subName = ""; subUrl = ""; subDialog = true }) { Text("+ افزودن اشتراک") }
                 }
                 subscriptions.forEachIndexed { index, sub ->
-                    Card(Modifier.fillMaxWidth().clickable { chooseSubscription(sub.id); tab = 2 }) {
+                    Card(Modifier.fillMaxWidth().clickable { chooseSubscription(sub.id); serverSection = 1; tab = 1 }) {
                         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Column(Modifier.weight(1f)) {
                                 Text(sub.name, style = MaterialTheme.typography.titleMedium)
@@ -377,7 +428,7 @@ private fun DesktopUi(initialFile: String?) {
                 }
             }
             AnimatedVisibility(
-                visible = tab == 2,
+                visible = tab == 1 && serverSection == 1,
                 enter = fadeIn(tween(240)) + slideInHorizontally(tween(260)) { it / 18 },
                 exit = fadeOut(tween(160)) + slideOutHorizontally(tween(180)) { -it / 24 },
             ) {
@@ -437,7 +488,7 @@ private fun DesktopUi(initialFile: String?) {
                 }
             }
             AnimatedVisibility(
-                visible = tab == 3,
+                visible = tab == 2,
                 enter = fadeIn(tween(240)) + slideInHorizontally(tween(260)) { it / 18 },
                 exit = fadeOut(tween(160)) + slideOutHorizontally(tween(180)) { -it / 24 },
             ) {
@@ -518,6 +569,8 @@ private fun DesktopUi(initialFile: String?) {
                             val (next, sub) = DesktopSubscriptionStore.addSubscription(subscriptions, name, url)
                             subscriptions = next
                             chooseSubscription(sub.id)
+                            serverSection = 1
+                            tab = 1
                             refreshDesktopSubscription(sub)
                         }) { Text(if (existing == null) "افزودن و دریافت" else "به‌روزرسانی") }
                     }
@@ -564,24 +617,11 @@ private fun DesktopUi(initialFile: String?) {
                 Checkbox(checked = tun, onCheckedChange = { tun = it }, enabled = !running && (engine == Engine.CLASH || engine == Engine.SINGBOX))
                 Text("حالت TUN (فقط Mihomo و sing-box؛ نیازمند اجرای Administrator)")
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(enabled = !running && config != null, onClick = {
-                    try {
-                        runner.start(engine, config!!, tun, port.toIntOrNull()?.takeIf { it in 1..65535 } ?: error("پورت نامعتبر است"))
-                        if (systemProxy) runner.enableSystemProxy(port.toIntOrNull() ?: error("پورت نامعتبر است"))
-                        running = true
-                        status = "هسته فعال است. گزارش اجرا: %USERPROFILE%\\.novax\\core.log"
-                    } catch (e: Exception) { runner.stop(); status = "اجرا ناموفق: ${e.message}" }
-                }) { Text("شروع") }
-                OutlinedButton(enabled = running, onClick = {
-                    runner.stop(); running = false; status = "هسته متوقف شد و پراکسی سیستم بازیابی شد."
-                }) { Text("توقف") }
-            }
             Text(status)
             Text("برای TUN باید برنامه را با Run as administrator اجرا کنید. در حالت TUN، ورودی tun در نسخهٔ کاری کانفیگ Mihomo یا sing-box فعال می‌شود. WireGuard با Xray اجرا می‌شود و فقط پراکسی محلی HTTP (پورت بالا) و SOCKS (پورت بعدی) می‌سازد.", style = MaterialTheme.typography.bodySmall)
             }
             AnimatedVisibility(
-                visible = tab == 4,
+                visible = tab == 3,
                 enter = fadeIn(tween(240)) + slideInHorizontally(tween(260)) { it / 18 },
                 exit = fadeOut(tween(160)) + slideOutHorizontally(tween(180)) { -it / 24 },
             ) {
@@ -608,6 +648,41 @@ private fun DesktopUi(initialFile: String?) {
       }
     }
 }
+  DesktopBottomBar(tab, pal.primary) { tab = it }
+}
+
+@Composable
+private fun DesktopBottomBar(selected: Int, primary: Color, onSelect: (Int) -> Unit) {
+    val labels = listOf("اصلی", "سرورها", "رایگان", "تنظیمات")
+    val symbols = listOf("⌂", "☷", "✧", "⚙")
+    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp).clip(RoundedCornerShape(28.dp)).background(Color.White.copy(alpha = 0.07f)).border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(28.dp)).padding(6.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+        labels.forEachIndexed { index, label ->
+            val active = selected == index
+            Row(Modifier.weight(1f).clip(RoundedCornerShape(22.dp)).background(if (active) primary else Color.Transparent).clickable { onSelect(index) }.padding(vertical = 11.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text(symbols[index], color = if (active) Color.White else Color(0xFF8B93AD), fontSize = 18.sp)
+                if (active) { Spacer(Modifier.width(6.dp)); Text(label, color = Color.White, fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DesktopConnectButton(running: Boolean, connecting: Boolean, primary: Color, secondary: Color, onClick: () -> Unit) {
+    val transition = rememberInfiniteTransition(label = "desktop-connect-pulse")
+    val pulse by transition.animateFloat(0f, 1f, infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart), label = "pulse")
+    val tint = if (running) Color(0xFF34D399) else if (connecting) Color(0xFFFBBF24) else primary
+    Box(Modifier.fillMaxWidth(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+        Box(Modifier.size(270.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
+            if (running || connecting) repeat(3) { index ->
+                val phase = (pulse + index / 3f) % 1f
+                Box(Modifier.size((170 + 100 * phase).dp).border(2.dp, tint.copy(alpha = (1f - phase) * 0.48f), CircleShape))
+            }
+            Box(Modifier.size(210.dp).clip(CircleShape).background(Brush.radialGradient(listOf(tint.copy(alpha = 0.32f), Color.Transparent))))
+            Box(Modifier.size(150.dp).clip(CircleShape).background(Brush.linearGradient(if (running) listOf(Color(0xFF34D399), secondary) else if (connecting) listOf(Color(0xFFFBBF24), Color(0xFFFB7185)) else listOf(primary, secondary))).clickable(enabled = !connecting, onClick = onClick), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                Text(if (running) "✓" else if (connecting) "…" else "⏻", color = Color.White, fontSize = 58.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Light)
+            }
+        }
+    }
 }
 
 /**
