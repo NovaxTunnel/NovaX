@@ -674,7 +674,6 @@ private fun DesktopUi(initialFile: String?) {
     }
 }
 }
-}
 
 @Composable
 private fun DesktopBottomBar(selected: Int, primary: Color, onSelect: (Int) -> Unit) {
