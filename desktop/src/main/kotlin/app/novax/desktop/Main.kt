@@ -347,19 +347,23 @@ private fun DesktopUi(initialFile: String?) {
                 modifier = Modifier.fillMaxWidth(),
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Engine.values().forEach { e ->
-                    FilterChip(engine == e, {
-                        if (!running) { engine = e; config = null; if (e == Engine.XRAY || e == Engine.WIREGUARD) tun = false }
-                    }, label = { Text(e.label) })
+            Card(
+                Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = pal.surface.copy(alpha = 0.96f)),
+            ) {
+                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Box(Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)).background(pal.primary.copy(alpha = 0.18f)), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                        Text("☁", color = pal.secondary, fontSize = 23.sp)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("سرور انتخاب‌شده", color = Color(0xFF8B93AD), style = MaterialTheme.typography.labelMedium)
+                        Text(config?.nameWithoutExtension ?: "هیچ سروری انتخاب نشده", color = Color(0xFFF1F5FF), style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                        if (config != null) Text(engine.label, color = Color(0xFF8B93AD), style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
-            Button(enabled = !running, onClick = {
-                val dialog = FileDialog(null as Frame?, "انتخاب کانفیگ", FileDialog.LOAD)
-                dialog.isVisible = true
-                if (dialog.file != null) openConfig(File(dialog.directory, dialog.file))
-            }) { Text("وارد کردن کانفیگ") }
-            Text(config?.absolutePath ?: "فایلی انتخاب نشده است")
             if (running) {
                 Card(Modifier.fillMaxWidth()) {
                     Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -435,6 +439,11 @@ private fun DesktopUi(initialFile: String?) {
             ) {
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Text("کانفیگ‌ها", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    Button(enabled = !running, onClick = {
+                        val dialog = FileDialog(null as Frame?, "انتخاب کانفیگ", FileDialog.LOAD)
+                        dialog.isVisible = true
+                        if (dialog.file != null) openConfig(File(dialog.directory, dialog.file))
+                    }) { Text("وارد کردن فایل") }
                     val activeSub = subscriptions.firstOrNull { it.id == selectedSubId }
                     if (activeSub != null) {
                         OutlinedButton(onClick = { refreshDesktopSubscription(activeSub) }, enabled = subBusyId == null) { Text(if (subBusyId == activeSub.id) "در حال دریافت…" else "به‌روزرسانی") }
@@ -577,7 +586,8 @@ private fun DesktopUi(initialFile: String?) {
                     }
                 }
             }
-            if (tab == 0) {
+            if (tab == 3) {
+            Text("تنظیمات اتصال", style = MaterialTheme.typography.titleLarge)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Button(enabled = config != null && !running && !pingBusy, onClick = {
                     val selected = config ?: return@Button
@@ -615,8 +625,8 @@ private fun DesktopUi(initialFile: String?) {
                 Text("استفاده از پراکسی سیستم Windows")
             }
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Checkbox(checked = tun, onCheckedChange = { tun = it }, enabled = !running && (engine == Engine.CLASH || engine == Engine.SINGBOX))
-                Text("حالت TUN (فقط Mihomo و sing-box؛ نیازمند اجرای Administrator)")
+                Checkbox(checked = tun, onCheckedChange = { tun = it }, enabled = !running && engine == Engine.SINGBOX)
+                Text("حالت TUN با sing-box؛ نیازمند اجرای Administrator")
             }
             Text(status)
             Text("برای TUN باید برنامه را با Run as administrator اجرا کنید. در حالت TUN، ورودی tun در نسخهٔ کاری کانفیگ Mihomo یا sing-box فعال می‌شود. WireGuard با Xray اجرا می‌شود و فقط پراکسی محلی HTTP (پورت بالا) و SOCKS (پورت بعدی) می‌سازد.", style = MaterialTheme.typography.bodySmall)
