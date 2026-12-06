@@ -260,11 +260,64 @@ object Store {
         parsed.size
     }
 
+    /** Reject local/reserved destinations before opening an untrusted subscription URL. */
+    private fun isPublicSubscriptionAddress(address: java.net.InetAddress): Boolean {
+        if (address.isAnyLocalAddress || address.isLoopbackAddress || address.isLinkLocalAddress ||
+            address.isSiteLocalAddress || address.isMulticastAddress) return false
+        val b = address.address.map { it.toInt() and 0xff }
+        if (address is java.net.Inet4Address) {
+            val a = b[0]; val c = b[1]; val d = b[2]
+            if (a == 0 || a == 10 || a == 127 || a >= 224) return false
+            if (a == 100 && c in 64..127) return false
+            if (a == 169 && c == 254) return false
+            if (a == 172 && c in 16..31) return false
+            if (a == 192 && (c == 0 || c == 168 || (c == 0 && d == 2))) return false
+            if (a == 198 && c in 18..19) return false
+            if (a == 198 && c == 51 && d == 100) return false
+            if (a == 203 && c == 0 && d == 113) return false
+        } else if (address is java.net.Inet6Address) {
+            if ((b[0] and 0xfe) == 0xfc || (b[0] == 0xfe && (b[1] and 0xc0) == 0x80) || b[0] == 0xff) return false
+            val mapped = b.take(10).all { it == 0 } && b[10] == 0xff && b[11] == 0xff
+            if (mapped && !isPublicSubscriptionAddress(java.net.InetAddress.getByAddress(b.takeLast(4).map { it.toByte() }.toByteArray()))) return false
+        }
+        return true
+    }
+
     private fun fetch(url: String): String {
-        val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 15000; c.readTimeout = 20000
-        c.setRequestProperty("User-Agent", "NovaX/1.0 (v2rayNG compatible)")
-        return c.inputStream.bufferedReader().use { it.readText() }
+        val uri = java.net.URI(url)
+        require(uri.scheme.equals("https", true) && !uri.host.isNullOrBlank() &&
+            uri.rawUserInfo == null && uri.fragment == null && uri.port in listOf(-1, 443)) {
+            "لینک اشتراک باید HTTPS معتبر و بدون اطلاعات ورود یا پورت سفارشی باشد"
+        }
+        val addresses = java.net.InetAddress.getAllByName(uri.host)
+        require(addresses.isNotEmpty() && addresses.all(::isPublicSubscriptionAddress)) {
+            "مقصد اشتراک مجاز نیست"
+        }
+        val c = URL(uri.toASCIIString()).openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 10_000
+            c.readTimeout = 15_000
+            c.instanceFollowRedirects = false
+            c.useCaches = false
+            c.requestMethod = "GET"
+            c.setRequestProperty("User-Agent", "NovaX/1.0 (v2rayNG compatible)")
+            require(c.responseCode in 200..299) { "پاسخ سرور اشتراک معتبر نیست: ${c.responseCode}" }
+            val out = java.io.ByteArrayOutputStream()
+            c.inputStream.use { input ->
+                val buffer = ByteArray(16_384)
+                var total = 0
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    total += n
+                    require(total <= 8_000_000) { "حجم اشتراک بیش از حد مجاز است" }
+                    out.write(buffer, 0, n)
+                }
+            }
+            return out.toString(Charsets.UTF_8.name())
+        } finally {
+            c.disconnect()
+        }
     }
 
     /** Test the requested set concurrently with bounded parallelism. */
