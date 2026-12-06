@@ -228,10 +228,17 @@ private fun DesktopUi(initialFile: String?) {
                 var realIp by remember { mutableStateOf<String?>(null) }
                 var upd0 by remember { mutableStateOf<Update.Info?>(null) }
                 LaunchedEffect(running) {
-                    delay(if (running) 2500 else 0)
-                    val r = withContext(Dispatchers.IO) { IpLookup.query(if (running) (port.toIntOrNull() ?: 7890) else null) }
-                    ip = r
-                    if (!running && r != null) realIp = r.first
+                    ip = null
+                    var result: Pair<String, String>? = null
+                    repeat(5) { attempt ->
+                        delay(if (attempt == 0) { if (running) 2500 else 0 } else 1800)
+                        result = withContext(Dispatchers.IO) {
+                            IpLookup.query(if (running) (port.toIntOrNull() ?: 7890) else null)
+                        }
+                        if (result != null) return@LaunchedEffect
+                    }
+                    ip = result
+                    if (!running && result != null) realIp = result!!.first
                 }
                 LaunchedEffect(Unit) { upd0 = withContext(Dispatchers.IO) { Update.latest() } }
                 Text("NovaX", style = MaterialTheme.typography.headlineMedium, color = pal.primary, modifier = Modifier.align(androidx.compose.ui.Alignment.CenterHorizontally))
