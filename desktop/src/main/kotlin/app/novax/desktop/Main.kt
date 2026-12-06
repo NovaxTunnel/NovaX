@@ -1181,11 +1181,48 @@ internal object DesktopSubscriptionStore {
         })
     }
 
+    private fun isPublicAddress(address: java.net.InetAddress): Boolean {
+        if (address.isAnyLocalAddress || address.isLoopbackAddress || address.isLinkLocalAddress ||
+            address.isSiteLocalAddress || address.isMulticastAddress) return false
+        val b = address.address.map { it.toInt() and 0xff }
+        if (address is java.net.Inet4Address) {
+            val a = b[0]; val c = b[1]; val d = b[2]
+            if (a == 0 || a == 10 || a == 127 || a >= 224) return false
+            if (a == 100 && c in 64..127) return false
+            if (a == 169 && c == 254) return false
+            if (a == 172 && c in 16..31) return false
+            if (a == 192 && (c == 0 || c == 168 || (c == 0 && d == 2))) return false
+            if (a == 198 && c in 18..19) return false
+            if (a == 198 && c == 51 && d == 100) return false
+            if (a == 203 && c == 0 && d == 113) return false
+        } else if (address is java.net.Inet6Address) {
+            if ((b[0] and 0xfe) == 0xfc || (b[0] == 0xfe && (b[1] and 0xc0) == 0x80) || b[0] == 0xff) return false
+            val mapped = b.take(10).all { it == 0 } && b[10] == 0xff && b[11] == 0xff
+            if (mapped && !isPublicAddress(java.net.InetAddress.getByAddress(b.takeLast(4).map { it.toByte() }.toByteArray()))) return false
+        }
+        return true
+    }
+
+    private fun openSubscriptionConnection(rawUrl: String): java.net.HttpURLConnection {
+        val uri = java.net.URI(rawUrl)
+        require(uri.scheme.equals("https", true) && !uri.host.isNullOrBlank() &&
+            uri.rawUserInfo == null && uri.fragment == null && uri.port in listOf(-1, 443)) {
+            "لینک اشتراک باید HTTPS معتبر و بدون اطلاعات ورود یا پورت سفارشی باشد"
+        }
+        val addresses = java.net.InetAddress.getAllByName(uri.host)
+        require(addresses.isNotEmpty() && addresses.all(::isPublicAddress)) { "مقصد اشتراک مجاز نیست" }
+        return (java.net.URL(uri.toASCIIString()).openConnection() as java.net.HttpURLConnection).apply {
+            connectTimeout = 8_000
+            readTimeout = 15_000
+            instanceFollowRedirects = false
+            useCaches = false
+            requestMethod = "GET"
+            setRequestProperty("User-Agent", "NovaX/1.0")
+        }
+    }
+
     fun refresh(sub: DesktopSubscription): List<DesktopNode> {
-        val connection = java.net.URL(sub.url).openConnection() as java.net.HttpURLConnection
-        connection.connectTimeout = 8_000
-        connection.readTimeout = 15_000
-        connection.setRequestProperty("User-Agent", "NovaX/1.0")
+        val connection = openSubscriptionConnection(sub.url)
         val bytes = try {
             require(connection.responseCode in 200..299) { "سرور اشتراک پاسخ معتبر نداد: " + connection.responseCode }
             connection.inputStream.use { input ->
