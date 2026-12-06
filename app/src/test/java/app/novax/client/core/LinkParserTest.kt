@@ -89,6 +89,25 @@ class LinkParserTest {
     }
 
     @Test
+    fun routingOnlyYamlIsPreservedAsNativeMihomoProfile() {
+        val yaml = """
+            proxy-groups:
+              - name: PROXY
+                type: select
+                proxies:
+                  - DIRECT
+            rules:
+              - MATCH,PROXY
+        """.trimIndent()
+
+        val profiles = LinkParser.parseAny(yaml)
+
+        assertEquals(1, profiles.size)
+        assertEquals("clash", profiles.single().type)
+        assertEquals(yaml, profiles.single().link)
+    }
+
+    @Test
     fun wireGuardConfBecomesOneServer() {
         val conf = """
             [Interface]
