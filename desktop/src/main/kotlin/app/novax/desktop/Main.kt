@@ -9,9 +9,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.*
 import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
@@ -118,6 +120,7 @@ private fun DesktopUi(initialFile: String?) {
     var config by remember { mutableStateOf<File?>(null) }
     var status by remember { mutableStateOf("یک فایل کانفیگ انتخاب کنید.") }
     var running by remember { mutableStateOf(false) }
+    var connecting by remember { mutableStateOf(false) }
     var tun by remember { mutableStateOf(false) }
     var systemProxy by remember { mutableStateOf(false) }
     var port by remember { mutableStateOf("7890") }
@@ -137,6 +140,7 @@ private fun DesktopUi(initialFile: String?) {
     var nodesPingBusy by remember { mutableStateOf(false) }
     var themeIdx by remember { mutableStateOf(loadTheme()) }
     var tab by remember { mutableStateOf(0) }
+    var serverSection by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
 
     fun chooseSubscription(id: String) {
@@ -161,6 +165,46 @@ private fun DesktopUi(initialFile: String?) {
     }
 
     val runner = remember { CoreRunner() }
+
+    fun toggleConnection() {
+        if (connecting) return
+        if (running) {
+            connecting = true
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) { runner.stop() }
+                    running = false
+                    status = "اتصال قطع شد"
+                } catch (e: Exception) {
+                    status = "قطع اتصال ناموفق بود: ${e.message ?: "خطای نامشخص"}"
+                } finally {
+                    connecting = false
+                }
+            }
+        } else {
+            val selected = config ?: run { status = "ابتدا یک کانفیگ انتخاب کنید"; return }
+            val selectedPort = port.toIntOrNull()?.takeIf { it in 1..65535 }
+                ?: run { status = "پورت نامعتبر است"; return }
+            connecting = true
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        runner.start(engine, selected, tun, selectedPort)
+                        if (systemProxy) runner.enableSystemProxy(selectedPort)
+                    }
+                    running = true
+                    status = "متصل شد"
+                } catch (e: Exception) {
+                    withContext(Dispatchers.IO) { runner.stop() }
+                    running = false
+                    status = "اتصال ناموفق بود: ${e.message ?: "خطای نامشخص"}"
+                } finally {
+                    connecting = false
+                }
+            }
+        }
+    }
+
     LaunchedEffect(running, tun, systemProxy, port, engine, config) {
         if (!running) {
             publicIp = "پس از اتصال نمایش داده می‌شود"
@@ -268,47 +312,58 @@ private fun DesktopUi(initialFile: String?) {
         surfaceVariant = pal.surface, onSurface = Color(0xFFF1F5FF), onBackground = Color(0xFFF1F5FF),
     )) {
       Surface(Modifier.fillMaxSize(), color = pal.bg) {
-        Column(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(pal.primary.copy(alpha = 0.18f), pal.bg))).verticalScroll(rememberScrollState()).padding(24.dp).animateContentSize(tween(240)), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = pal.surface.copy(alpha = 0.96f)),
-            ) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 18.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Box(Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)).background(Brush.linearGradient(listOf(pal.primary, pal.secondary))), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                        Text("N", color = Color.White, style = MaterialTheme.typography.headlineMedium)
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("NovaX", style = MaterialTheme.typography.headlineMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                        Text("اتصال امن و مدیریت کانفیگ‌ها", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF9AA4BF))
-                    }
-                    Surface(shape = RoundedCornerShape(50), color = pal.primary.copy(alpha = 0.16f)) {
-                        Text("Windows", modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp), color = pal.secondary, style = MaterialTheme.typography.labelMedium)
-                    }
+        Column(Modifier.fillMaxSize()) {
+          Column(
+            Modifier.weight(1f).fillMaxWidth()
+                .background(Brush.radialGradient(listOf(pal.primary.copy(alpha = 0.30f), pal.bg)))
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 16.dp)
+                .animateContentSize(tween(240)),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+          ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Box(Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(Brush.linearGradient(listOf(pal.primary, pal.secondary))), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                    Text("ϟ", color = Color.White, fontSize = 22.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
                 }
+                Spacer(Modifier.width(10.dp))
+                Text("NovaX", fontSize = 22.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = Color(0xFFF1F5FF))
             }
-            TabRow(selectedTabIndex = tab, containerColor = pal.surface.copy(alpha = 0.55f), contentColor = pal.secondary) {
-                listOf("اصلی", "اشتراک‌ها", "کانفیگ‌ها", "رایگان", "تنظیمات").forEachIndexed { i, t -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) }) }
+            if (tab == 1) {
+                TabRow(selectedTabIndex = serverSection, containerColor = Color.Transparent, contentColor = pal.secondary) {
+                    Tab(selected = serverSection == 0, onClick = { serverSection = 0 }, text = { Text("اشتراک‌ها") })
+                    Tab(selected = serverSection == 1, onClick = { serverSection = 1 }, text = { Text("کانفیگ‌ها") })
+                }
             }
             AnimatedVisibility(
                 visible = tab == 0,
                 enter = fadeIn(tween(240)) + slideInHorizontally(tween(260)) { it / 18 },
                 exit = fadeOut(tween(160)) + slideOutHorizontally(tween(180)) { -it / 24 },
             ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Engine.values().forEach { e ->
-                    FilterChip(engine == e, {
-                        if (!running) { engine = e; config = null; if (e == Engine.XRAY || e == Engine.WIREGUARD) tun = false }
-                    }, label = { Text(e.label) })
+            DesktopConnectButton(running, connecting, pal.primary, pal.secondary, ::toggleConnection)
+            Text(
+                if (running) "متصل" else if (connecting) "در حال اتصال…" else status,
+                color = if (running) Color(0xFF34D399) else if (connecting) Color(0xFFFBBF24) else Color(0xFF8B93AD),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            Card(
+                Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = pal.surface.copy(alpha = 0.96f)),
+            ) {
+                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Box(Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)).background(pal.primary.copy(alpha = 0.18f)), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                        Text("☁", color = pal.secondary, fontSize = 23.sp)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("سرور انتخاب‌شده", color = Color(0xFF8B93AD), style = MaterialTheme.typography.labelMedium)
+                        Text(config?.nameWithoutExtension ?: "هیچ سروری انتخاب نشده", color = Color(0xFFF1F5FF), style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                        if (config != null) Text(engine.label, color = Color(0xFF8B93AD), style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
-            Button(enabled = !running, onClick = {
-                val dialog = FileDialog(null as Frame?, "انتخاب کانفیگ", FileDialog.LOAD)
-                dialog.isVisible = true
-                if (dialog.file != null) openConfig(File(dialog.directory, dialog.file))
-            }) { Text("وارد کردن کانفیگ") }
-            Text(config?.absolutePath ?: "فایلی انتخاب نشده است")
             if (running) {
                 Card(Modifier.fillMaxWidth()) {
                     Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -324,7 +379,7 @@ private fun DesktopUi(initialFile: String?) {
 
             }
             AnimatedVisibility(
-                visible = tab == 1,
+                visible = tab == 1 && serverSection == 0,
                 enter = fadeIn(tween(240)) + slideInHorizontally(tween(260)) { it / 18 },
                 exit = fadeOut(tween(160)) + slideOutHorizontally(tween(180)) { -it / 24 },
             ) {
@@ -333,7 +388,7 @@ private fun DesktopUi(initialFile: String?) {
                     Button(onClick = { subName = ""; subUrl = ""; subDialog = true }) { Text("+ افزودن اشتراک") }
                 }
                 subscriptions.forEachIndexed { index, sub ->
-                    Card(Modifier.fillMaxWidth().clickable { chooseSubscription(sub.id); tab = 2 }) {
+                    Card(Modifier.fillMaxWidth().clickable { chooseSubscription(sub.id); serverSection = 1; tab = 1 }) {
                         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Column(Modifier.weight(1f)) {
                                 Text(sub.name, style = MaterialTheme.typography.titleMedium)
@@ -367,6 +422,7 @@ private fun DesktopUi(initialFile: String?) {
                                     val added = DesktopSubscriptionStore.addSubscription(subscriptions, subName, subUrl.trim())
                                     subscriptions = added.first
                                     chooseSubscription(added.second.id)
+                                    serverSection = 1
                                     subDialog = false
                                     refreshDesktopSubscription(added.second)
                                 }
@@ -377,12 +433,17 @@ private fun DesktopUi(initialFile: String?) {
                 }
             }
             AnimatedVisibility(
-                visible = tab == 2,
+                visible = tab == 1 && serverSection == 1,
                 enter = fadeIn(tween(240)) + slideInHorizontally(tween(260)) { it / 18 },
                 exit = fadeOut(tween(160)) + slideOutHorizontally(tween(180)) { -it / 24 },
             ) {
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Text("کانفیگ‌ها", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    Button(enabled = !running, onClick = {
+                        val dialog = FileDialog(null as Frame?, "انتخاب کانفیگ", FileDialog.LOAD)
+                        dialog.isVisible = true
+                        if (dialog.file != null) openConfig(File(dialog.directory, dialog.file))
+                    }) { Text("وارد کردن فایل") }
                     val activeSub = subscriptions.firstOrNull { it.id == selectedSubId }
                     if (activeSub != null) {
                         OutlinedButton(onClick = { refreshDesktopSubscription(activeSub) }, enabled = subBusyId == null) { Text(if (subBusyId == activeSub.id) "در حال دریافت…" else "به‌روزرسانی") }
@@ -437,7 +498,7 @@ private fun DesktopUi(initialFile: String?) {
                 }
             }
             AnimatedVisibility(
-                visible = tab == 3,
+                visible = tab == 2,
                 enter = fadeIn(tween(240)) + slideInHorizontally(tween(260)) { it / 18 },
                 exit = fadeOut(tween(160)) + slideOutHorizontally(tween(180)) { -it / 24 },
             ) {
@@ -518,12 +579,15 @@ private fun DesktopUi(initialFile: String?) {
                             val (next, sub) = DesktopSubscriptionStore.addSubscription(subscriptions, name, url)
                             subscriptions = next
                             chooseSubscription(sub.id)
+                            serverSection = 1
+                            tab = 1
                             refreshDesktopSubscription(sub)
                         }) { Text(if (existing == null) "افزودن و دریافت" else "به‌روزرسانی") }
                     }
                 }
             }
-            if (tab == 0) {
+            if (tab == 3) {
+            Text("تنظیمات اتصال", style = MaterialTheme.typography.titleLarge)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Button(enabled = config != null && !running && !pingBusy, onClick = {
                     val selected = config ?: return@Button
@@ -561,27 +625,14 @@ private fun DesktopUi(initialFile: String?) {
                 Text("استفاده از پراکسی سیستم Windows")
             }
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Checkbox(checked = tun, onCheckedChange = { tun = it }, enabled = !running && (engine == Engine.CLASH || engine == Engine.SINGBOX))
-                Text("حالت TUN (فقط Mihomo و sing-box؛ نیازمند اجرای Administrator)")
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(enabled = !running && config != null, onClick = {
-                    try {
-                        runner.start(engine, config!!, tun, port.toIntOrNull()?.takeIf { it in 1..65535 } ?: error("پورت نامعتبر است"))
-                        if (systemProxy) runner.enableSystemProxy(port.toIntOrNull() ?: error("پورت نامعتبر است"))
-                        running = true
-                        status = "هسته فعال است. گزارش اجرا: %USERPROFILE%\\.novax\\core.log"
-                    } catch (e: Exception) { runner.stop(); status = "اجرا ناموفق: ${e.message}" }
-                }) { Text("شروع") }
-                OutlinedButton(enabled = running, onClick = {
-                    runner.stop(); running = false; status = "هسته متوقف شد و پراکسی سیستم بازیابی شد."
-                }) { Text("توقف") }
+                Checkbox(checked = tun, onCheckedChange = { tun = it }, enabled = !running && engine == Engine.SINGBOX)
+                Text("حالت TUN با sing-box؛ نیازمند اجرای Administrator")
             }
             Text(status)
             Text("برای TUN باید برنامه را با Run as administrator اجرا کنید. در حالت TUN، ورودی tun در نسخهٔ کاری کانفیگ Mihomo یا sing-box فعال می‌شود. WireGuard با Xray اجرا می‌شود و فقط پراکسی محلی HTTP (پورت بالا) و SOCKS (پورت بعدی) می‌سازد.", style = MaterialTheme.typography.bodySmall)
             }
             AnimatedVisibility(
-                visible = tab == 4,
+                visible = tab == 3,
                 enter = fadeIn(tween(240)) + slideInHorizontally(tween(260)) { it / 18 },
                 exit = fadeOut(tween(160)) + slideOutHorizontally(tween(180)) { -it / 24 },
             ) {
@@ -605,9 +656,45 @@ private fun DesktopUi(initialFile: String?) {
                 }
             }
         }
+  DesktopBottomBar(tab, pal.primary) { tab = it }
       }
     }
 }
+}
+}
+
+@Composable
+private fun DesktopBottomBar(selected: Int, primary: Color, onSelect: (Int) -> Unit) {
+    val labels = listOf("اصلی", "سرورها", "رایگان", "تنظیمات")
+    val symbols = listOf("⌂", "☷", "✧", "⚙")
+    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp).clip(RoundedCornerShape(28.dp)).background(Color.White.copy(alpha = 0.07f)).border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(28.dp)).padding(6.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+        labels.forEachIndexed { index, label ->
+            val active = selected == index
+            Row(Modifier.weight(1f).clip(RoundedCornerShape(22.dp)).background(if (active) primary else Color.Transparent).clickable { onSelect(index) }.padding(vertical = 11.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text(symbols[index], color = if (active) Color.White else Color(0xFF8B93AD), fontSize = 18.sp)
+                if (active) { Spacer(Modifier.width(6.dp)); Text(label, color = Color.White, fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DesktopConnectButton(running: Boolean, connecting: Boolean, primary: Color, secondary: Color, onClick: () -> Unit) {
+    val transition = rememberInfiniteTransition(label = "desktop-connect-pulse")
+    val pulse by transition.animateFloat(0f, 1f, infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart), label = "pulse")
+    val tint = if (running) Color(0xFF34D399) else if (connecting) Color(0xFFFBBF24) else primary
+    Box(Modifier.fillMaxWidth(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+        Box(Modifier.size(270.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
+            if (running || connecting) repeat(3) { index ->
+                val phase = (pulse + index / 3f) % 1f
+                Box(Modifier.size((170 + 100 * phase).dp).border(2.dp, tint.copy(alpha = (1f - phase) * 0.48f), CircleShape))
+            }
+            Box(Modifier.size(210.dp).clip(CircleShape).background(Brush.radialGradient(listOf(tint.copy(alpha = 0.32f), Color.Transparent))))
+            Box(Modifier.size(150.dp).clip(CircleShape).background(Brush.linearGradient(if (running) listOf(Color(0xFF34D399), secondary) else if (connecting) listOf(Color(0xFFFBBF24), Color(0xFFFB7185)) else listOf(primary, secondary))).clickable(enabled = !connecting, onClick = onClick), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                Text(if (running) "✓" else if (connecting) "…" else "⏻", color = Color.White, fontSize = 58.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Light)
+            }
+        }
+    }
 }
 
 /**
@@ -620,7 +707,9 @@ private fun mihomoYamlText(file: File): String {
         val root = Yaml().load<Any>(text) as? Map<*, *> ?: return@runCatching false
         (root["proxies"] as? List<*>)?.isNotEmpty() == true ||
             (root["proxy-providers"] as? Map<*, *>)?.isNotEmpty() == true ||
-            (root["proxy-groups"] as? List<*>)?.isNotEmpty() == true
+            (root["proxy-groups"] as? List<*>)?.isNotEmpty() == true ||
+            (root["rules"] as? List<*>)?.isNotEmpty() == true ||
+            (root["rule-providers"] as? Map<*, *>)?.isNotEmpty() == true
     }.getOrDefault(false)
     if (isMihomoProfile(original)) return original
     val compact = original.filterNot(Char::isWhitespace)
@@ -1183,13 +1272,18 @@ internal object DesktopSubscriptionStore {
 
     fun refresh(sub: DesktopSubscription): List<DesktopNode> {
         val connection = java.net.URL(sub.url).openConnection() as java.net.HttpURLConnection
-        connection.connectTimeout = 8_000
-        connection.readTimeout = 15_000
-        connection.setRequestProperty("User-Agent", "NovaX/1.0")
+        connection.connectTimeout = 15_000
+        connection.readTimeout = 25_000
+        connection.instanceFollowRedirects = true
+        connection.requestMethod = "GET"
+        connection.setRequestProperty("User-Agent", "NovaX/1.1.343")
+        connection.setRequestProperty("Accept", "application/yaml, text/yaml, application/x-yaml, text/plain, application/json, */*")
+        connection.setRequestProperty("Cache-Control", "no-cache")
         val bytes = try {
-            require(connection.responseCode in 200..299) { "سرور اشتراک پاسخ معتبر نداد: " + connection.responseCode }
-            connection.inputStream.use { input ->
-                val out = java.io.ByteArrayOutputStream()
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val out = java.io.ByteArrayOutputStream()
+            stream?.use { input ->
                 val buffer = ByteArray(16_384)
                 var total = 0
                 while (true) {
@@ -1199,36 +1293,68 @@ internal object DesktopSubscriptionStore {
                     require(total <= 8_000_000) { "اشتراک بیش از حد بزرگ است" }
                     out.write(buffer, 0, n)
                 }
-                out.toByteArray()
             }
+            require(code in 200..299) { "دریافت اشتراک ناموفق بود (HTTP " + code + ")" }
+            out.toByteArray()
         } finally { connection.disconnect() }
-        var body = bytes.toString(Charsets.UTF_8).trim().removePrefix("\uFEFF")
-        if (!body.contains("://")) {
-            val compact = body.filterNot(Char::isWhitespace)
-            body = runCatching { String(Base64.getMimeDecoder().decode(compact), Charsets.UTF_8).trim() }
-                .recoverCatching { String(Base64.getUrlDecoder().decode(compact), Charsets.UTF_8).trim() }
-                .getOrDefault(body)
+        val raw = bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF").trim()
+        require(raw.isNotBlank()) { "سرور اشتراک پاسخ خالی برگرداند" }
+        val lower = raw.lowercase()
+        require(!lower.startsWith("<!doctype html") && !lower.startsWith("<html")) {
+            "سرور به‌جای محتوای اشتراک، صفحهٔ HTML برگرداند"
         }
-        val parsed = parseNodes(body).distinctBy { it.raw }
-        require(parsed.isNotEmpty()) { "هیچ کانفیگ قابل پشتیبانی در اشتراک پیدا نشد" }
-        val previous = loadNodes(sub.id).associateBy { it.raw }
-        val nodes = parsed.map { fresh -> previous[fresh.raw]?.let { fresh.copy(id = it.id) } ?: fresh }
+        val body = decodeSubscriptionBody(raw)
+        val parsed = parseNodes(body).distinctBy { it.kind + "\u0000" + it.raw }
+        require(parsed.isNotEmpty()) { "هیچ کانفیگ YAML، JSON یا لینک پشتیبانی‌شده‌ای در اشتراک پیدا نشد" }
+        val previous = loadNodes(sub.id).associateBy { it.kind + "\u0000" + it.raw }
+        val nodes = parsed.map { fresh -> previous[fresh.kind + "\u0000" + fresh.raw]?.let { fresh.copy(id = it.id) } ?: fresh }
         saveNodes(sub.id, nodes)
         return nodes
     }
 
+    private fun decodeSubscriptionBody(source: String): String {
+        val raw = source.removePrefix("\uFEFF").trim()
+        fun looksLikePayload(value: String): Boolean {
+            val text = value.removePrefix("\uFEFF").trim()
+            if (text.isEmpty()) return false
+            if (text.startsWith("{") || text.startsWith("[")) return true
+            if (text.contains("[Interface]", true) && text.contains("[Peer]", true)) return true
+            if (Regex("(?im)^\\s*(proxies|proxy-groups|proxy-providers|rules|rule-providers|outbounds|endpoints|mixed-port|port|dns|tun)\\s*:").containsMatchIn(text)) return true
+            if (Regex("(?i)(vless|vmess|trojan|ss|hysteria2|tuic|anytls|socks|https?)://").containsMatchIn(text)) return true
+            return false
+        }
+        if (looksLikePayload(raw)) return raw
+        val compact = raw.filterNot(Char::isWhitespace)
+        val candidates = listOf(
+            runCatching { String(Base64.getDecoder().decode(compact), Charsets.UTF_8) }.getOrNull(),
+            runCatching { String(Base64.getUrlDecoder().decode(compact), Charsets.UTF_8) }.getOrNull(),
+            runCatching { String(Base64.getMimeDecoder().decode(compact), Charsets.UTF_8) }.getOrNull(),
+        )
+        return candidates.firstOrNull { it != null && looksLikePayload(it) }?.removePrefix("\uFEFF")?.trim()
+            ?: error("پاسخ سرور نه YAML/JSON معتبر است و نه اشتراک Base64 قابل‌خواندن")
+    }
+
     private fun parseNodes(body: String): List<DesktopNode> {
         val yamlRoot = runCatching { org.yaml.snakeyaml.Yaml().load<Any>(body) as? Map<*, *> }.getOrNull()
-        val isMihomoProfile = yamlRoot != null && (
-            (yamlRoot["proxies"] as? List<*>)?.isNotEmpty() == true ||
-            (yamlRoot["proxy-providers"] as? Map<*, *>)?.isNotEmpty() == true ||
-            (yamlRoot["proxy-groups"] as? List<*>)?.isNotEmpty() == true
-        )
-        if (isMihomoProfile) {
-            return listOf(DesktopNode(java.util.UUID.randomUUID().toString(), "پروفایل کامل Mihomo", body, "yaml", "Mihomo", 0))
+        if (yamlRoot != null && (yamlRoot["proxies"] is List<*> ||
+                yamlRoot["proxy-providers"] is Map<*, *> || yamlRoot["proxy-groups"] is List<*> ||
+                yamlRoot["rules"] is List<*> || yamlRoot["rule-providers"] is Map<*, *>)) {
+            val proxies = (yamlRoot["proxies"] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()
+            val converted = proxies.mapNotNull { clashProxyToSingBoxNode(it) }
+            val hasComplexRouting = (yamlRoot["proxy-groups"] as? List<*>)?.isNotEmpty() == true ||
+                (yamlRoot["rules"] as? List<*>)?.isNotEmpty() == true ||
+                (yamlRoot["proxy-providers"] as? Map<*, *>)?.isNotEmpty() == true ||
+                (yamlRoot["rule-providers"] as? Map<*, *>)?.isNotEmpty() == true ||
+                converted.size < proxies.size
+            val full = if (converted.isEmpty() || hasComplexRouting) listOf(
+                DesktopNode(java.util.UUID.randomUUID().toString(),
+                    yamlRoot["name"]?.toString()?.ifBlank { "پروفایل کامل Mihomo" } ?: "پروفایل کامل Mihomo",
+                    body, "yaml", "Mihomo", 0)
+            ) else emptyList()
+            return converted + full
         }
-        val links = Regex("(?i)(?:vless|vmess|trojan|ss)://[^\\s<>\\\"']+").findAll(body)
-            .map { it.value.trim().trimEnd(',', ';') }.distinct().toList()
+        val links = Regex("(?i)(?:vless|vmess|trojan|ss|hysteria2|tuic|anytls|socks|https?)://[^\\s<>\\\"']+")
+            .findAll(body).map { it.value.trim().trimEnd(',', ';') }.distinct().toList()
         if (links.isNotEmpty()) return links.mapNotNull { parseShare(it) }
         val ext = when {
             body.startsWith("{") || body.startsWith("[") -> "json"
@@ -1244,6 +1370,151 @@ internal object DesktopSubscriptionStore {
         }.getOrDefault("کانفیگ" to 0)
         return listOf(DesktopNode(java.util.UUID.randomUUID().toString(), name, body, ext, host, port))
     }
+
+    private fun clashProxyToSingBoxNode(node: Map<*, *>): DesktopNode? = runCatching {
+        fun value(key: String) = node[key]?.toString().orEmpty()
+        fun nested(key: String) = node[key] as? Map<*, *> ?: emptyMap<Any, Any>()
+        fun flag(key: String) = value(key).equals("true", true) || value(key) == "1"
+        fun number(key: String, default: Int = 0) = (node[key] as? Number)?.toInt() ?: value(key).toIntOrNull() ?: default
+        fun listValue(raw: Any?): List<String> = when (raw) {
+            is List<*> -> raw.mapNotNull { it?.toString()?.takeIf(String::isNotBlank) }
+            null -> emptyList()
+            else -> raw.toString().split(',').map(String::trim).filter(String::isNotEmpty)
+        }
+
+        val kind = value("type").lowercase()
+        val host = value("server")
+        val port = number("port")
+        require(host.isNotBlank() && port in 1..65535)
+        val tag = value("name").ifBlank { host + ":" + port }
+        val outboundType = when (kind) {
+            "socks5" -> "socks"
+            "ss" -> "shadowsocks"
+            else -> kind
+        }
+        require(outboundType in setOf("vless", "vmess", "trojan", "shadowsocks", "socks", "http", "hysteria2", "tuic", "anytls"))
+        val outbound = linkedMapOf<String, Any?>(
+            "type" to outboundType, "tag" to tag, "server" to host, "server_port" to port,
+        )
+        when (kind) {
+            "vless" -> {
+                val uuid = value("uuid")
+                require(uuid.isNotBlank())
+                outbound["uuid"] = uuid
+                value("flow").takeIf(String::isNotBlank)?.let { outbound["flow"] = it }
+            }
+            "vmess" -> {
+                val uuid = value("uuid")
+                require(uuid.isNotBlank())
+                outbound["uuid"] = uuid
+                outbound["security"] = value("cipher").ifBlank { "auto" }
+                outbound["alter_id"] = number("alterId", number("alter-id", 0))
+            }
+            "trojan", "anytls" -> {
+                val password = value("password")
+                require(password.isNotBlank())
+                outbound["password"] = password
+            }
+            "ss" -> {
+                val method = value("cipher").ifBlank { value("method") }
+                val password = value("password")
+                require(method.isNotBlank() && password.isNotBlank())
+                require(value("plugin").isBlank()) { "پلاگین Shadowsocks در تبدیل sing-box پشتیبانی نمی‌شود" }
+                outbound["method"] = method
+                outbound["password"] = password
+            }
+            "socks5", "http" -> {
+                value("username").takeIf(String::isNotBlank)?.let { outbound["username"] = it }
+                value("password").takeIf(String::isNotBlank)?.let { outbound["password"] = it }
+            }
+            "hysteria2" -> {
+                val password = value("password").ifBlank { value("auth") }
+                require(password.isNotBlank())
+                outbound["password"] = password
+                val obfs = nested("obfs")
+                if (obfs.isNotEmpty()) {
+                    val obfsType = obfs["type"]?.toString().orEmpty()
+                    val obfsPassword = obfs["password"]?.toString().orEmpty()
+                    if (obfsType.isNotBlank() && obfsPassword.isNotBlank()) outbound["obfs"] = linkedMapOf("type" to obfsType, "password" to obfsPassword)
+                }
+                value("up").toIntOrNull()?.let { outbound["up_mbps"] = it }
+                value("down").toIntOrNull()?.let { outbound["down_mbps"] = it }
+            }
+            "tuic" -> {
+                val uuid = value("uuid")
+                val password = value("password")
+                require(uuid.isNotBlank() && password.isNotBlank())
+                outbound["uuid"] = uuid
+                outbound["password"] = password
+                outbound["congestion_control"] = value("congestion-controller").ifBlank { "bbr" }
+                outbound["udp_relay_mode"] = value("udp-relay-mode").ifBlank { "native" }
+                if (flag("reduce-rtt")) outbound["zero_rtt_handshake"] = true
+            }
+        }
+
+        val tlsMap = nested("tls")
+        val reality = nested("reality-opts")
+        val tlsEnabled = node["tls"] == true || tlsMap["enabled"] == true ||
+            value("servername").isNotBlank() || value("sni").isNotBlank() ||
+            kind in setOf("trojan", "hysteria2", "tuic", "anytls")
+        if (tlsEnabled || reality.isNotEmpty()) {
+            val tls = linkedMapOf<String, Any?>("enabled" to true)
+            val serverName = value("servername").ifBlank { value("sni") }
+                .ifBlank { tlsMap["server_name"]?.toString().orEmpty() }.ifBlank { host }
+            tls["server_name"] = serverName
+            if (flag("skip-cert-verify") || tlsMap["insecure"] == true) tls["insecure"] = true
+            val alpn = listValue(node["alpn"]).ifEmpty { listValue(tlsMap["alpn"]) }
+            if (alpn.isNotEmpty()) tls["alpn"] = alpn
+            val fingerprint = value("client-fingerprint").ifBlank { tlsMap["fingerprint"]?.toString().orEmpty() }
+            if (fingerprint.isNotBlank()) tls["utls"] = linkedMapOf("enabled" to true, "fingerprint" to fingerprint)
+            if (reality.isNotEmpty()) {
+                val publicKey = reality["public-key"]?.toString().orEmpty()
+                require(publicKey.isNotBlank()) { "Reality public-key موجود نیست" }
+                tls["reality"] = linkedMapOf(
+                    "enabled" to true,
+                    "public_key" to publicKey,
+                    "short_id" to reality["short-id"]?.toString().orEmpty(),
+                )
+            }
+            outbound["tls"] = tls
+        }
+
+        val network = value("network").ifBlank { "tcp" }.lowercase()
+        val ws = nested("ws-opts")
+        val grpc = nested("grpc-opts")
+        val xh = nested("xhttp-opts")
+        when (network) {
+            "tcp", "raw" -> Unit
+            "ws" -> {
+                val transport = linkedMapOf<String, Any?>("type" to "ws")
+                ws["path"]?.toString()?.takeIf(String::isNotBlank)?.let { transport["path"] = it }
+                val headers = ws["headers"] as? Map<*, *> ?: emptyMap<Any, Any>()
+                val wsHost = headers["Host"]?.toString() ?: headers["host"]?.toString().orEmpty()
+                if (wsHost.isNotBlank()) transport["headers"] = linkedMapOf("Host" to wsHost)
+                outbound["transport"] = transport
+            }
+            "grpc" -> outbound["transport"] = linkedMapOf(
+                "type" to "grpc",
+                "service_name" to (grpc["grpc-service-name"]?.toString() ?: grpc["service-name"]?.toString().orEmpty()),
+            )
+            "httpupgrade" -> {
+                val transport = linkedMapOf<String, Any?>("type" to "httpupgrade")
+                ws["path"]?.toString()?.takeIf(String::isNotBlank)?.let { transport["path"] = it }
+                val headers = ws["headers"] as? Map<*, *> ?: emptyMap<Any, Any>()
+                val wsHost = headers["Host"]?.toString() ?: headers["host"]?.toString().orEmpty()
+                if (wsHost.isNotBlank()) transport["host"] = wsHost
+                outbound["transport"] = transport
+            }
+            else -> error("انتقال " + network + " در تبدیل sing-box پشتیبانی نمی‌شود")
+        }
+
+        val config = linkedMapOf<String, Any?>(
+            "log" to linkedMapOf("level" to "warn"),
+            "outbounds" to listOf(outbound, linkedMapOf("type" to "direct", "tag" to "direct")),
+            "route" to linkedMapOf("final" to tag),
+        )
+        DesktopNode(java.util.UUID.randomUUID().toString(), tag, toJson(config), "singbox", host, port)
+    }.getOrNull()
 
     private fun parseShare(link: String): DesktopNode? = runCatching {
         val scheme = link.substringBefore("://").lowercase()

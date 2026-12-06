@@ -23,23 +23,27 @@ object LinkParser {
 
     /** Accepts: share links (one per line), base64 subscription body, Xray JSON (object or array). */
     fun parseAny(text: String): List<Profile> {
-        val t = text.trim()
-        if (t.isEmpty()) return emptyList()
-        if (t.startsWith("{") || t.startsWith("[")) {
-            parseJson(t).takeIf { it.isNotEmpty() }?.let { return it }
+        fun parseBody(candidate: String): List<Profile> {
+            val value = candidate.removePrefix("\uFEFF").trim()
+            if (value.isEmpty()) return emptyList()
+            if (value.startsWith("{") || value.startsWith("[")) {
+                parseJson(value).takeIf { it.isNotEmpty() }?.let { return it }
+            }
+            parseWireGuardConf(value)?.let { return listOf(it) }
+            parseClashDocument(value)?.let { return it }
+            return value.lineSequence().mapNotNull { parseLine(it) }.toList()
         }
-        parseWireGuardConf(t)?.let { return listOf(it) }
-        parseClashDocument(t)?.let { return it }
-        val direct = t.lines().mapNotNull { parseLine(it) }
-        if (direct.isNotEmpty()) return direct
-        val decoded = runCatching { b64(t) }.getOrNull() ?: return emptyList()
-        val d = decoded.trim()
-        if (d.startsWith("{") || d.startsWith("[")) {
-            parseJson(d).takeIf { it.isNotEmpty() }?.let { return it }
-        }
-        parseWireGuardConf(d)?.let { return listOf(it) }
-        parseClashDocument(d)?.let { return it }
-        return d.lines().mapNotNull { parseLine(it) }
+
+        val raw = text.removePrefix("\uFEFF").trim()
+        if (raw.isEmpty()) return emptyList()
+        parseBody(raw).takeIf { it.isNotEmpty() }?.let { return it }
+
+        // Providers commonly wrap YAML, JSON, or share links in standard or URL-safe Base64.
+        val decoded = runCatching { b64(raw) }.getOrNull()
+            ?.removePrefix("\uFEFF")?.trim()
+            ?.takeIf { it.isNotEmpty() && it != raw }
+            ?: return emptyList()
+        return parseBody(decoded)
     }
 
     /**
@@ -68,13 +72,17 @@ object LinkParser {
         val proxies = root["proxies"] as? List<*>
         val groups = root["proxy-groups"] as? List<*>
         val providers = root["proxy-providers"] as? Map<*, *>
+        val ruleProviders = root["rule-providers"] as? Map<*, *>
         val hasInlineNodes = !proxies.isNullOrEmpty()
         val hasProviders = !providers.isNullOrEmpty()
-        val hasRouting = !groups.isNullOrEmpty() || root["rules"] is List<*> || hasProviders
-        // Keep complete Mihomo documents with groups/rules/providers intact. If a
-        // plain proxy list contains protocols we cannot flatten, the caller may
-        // explicitly retain the original YAML as a native Mihomo profile.
-        if (!(hasInlineNodes || hasProviders) || (!hasRouting && !allowProxyListOnly)) return null
+        val hasRuleProviders = !ruleProviders.isNullOrEmpty()
+        val hasGroups = !groups.isNullOrEmpty()
+        val hasRules = (root["rules"] as? List<*>)?.isNotEmpty() == true
+        val hasRouting = hasGroups || hasRules || hasProviders || hasRuleProviders
+        // Preserve routing-only documents too: some subscriptions reference remote
+        // providers or groups without an inline proxies list.
+        if (!(hasInlineNodes || hasProviders || hasRuleProviders || hasGroups || hasRules) ||
+            (!hasRouting && !allowProxyListOnly)) return null
         Profile(
             id = UUID.randomUUID().toString(),
             name = root["name"]?.toString()?.takeIf { it.isNotBlank() } ?: "Clash / Mihomo",
