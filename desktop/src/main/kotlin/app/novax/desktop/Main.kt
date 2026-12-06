@@ -294,8 +294,8 @@ private fun DesktopUi(initialFile: String?) {
                     val seconds = elapsed % 60
                     Text("%02d:%02d:%02d".format(hours, minutes, seconds), color = Color(0xFF8B93AD))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        GlassCard { Text("دانلود", color = Color(0xFF22D3EE)); Text(fmtBytes(trafficTotal.second)); Text("↓ ${fmtBytes(trafficSpeed.second)}/s", color = Color(0xFF22D3EE)) }
-                        GlassCard { Text("آپلود", color = Color(0xFF7C5CFF)); Text(fmtBytes(trafficTotal.first)); Text("↑ ${fmtBytes(trafficSpeed.first)}/s", color = Color(0xFF7C5CFF)) }
+                        GlassCard(modifier = Modifier.weight(1f)) { Text("دانلود", color = Color(0xFF22D3EE)); Text(fmtBytes(trafficTotal.second)); Text("↓ ${fmtBytes(trafficSpeed.second)}/s", color = Color(0xFF22D3EE)) }
+                        GlassCard(modifier = Modifier.weight(1f)) { Text("آپلود", color = Color(0xFF7C5CFF)); Text(fmtBytes(trafficTotal.first)); Text("↑ ${fmtBytes(trafficSpeed.first)}/s", color = Color(0xFF7C5CFF)) }
                     }
                     Text("مجموع ترافیک نشست: ${fmtBytes(trafficTotal.first + trafficTotal.second)}", color = Color(0xFF8B93AD), style = MaterialTheme.typography.bodySmall)
                     if (engine == Engine.XRAY || engine == Engine.WIREGUARD) Text("آمار ترافیک این هسته در نسخه ویندوز از API آن در دسترس نیست.", color = Color(0xFFFBBF24), style = MaterialTheme.typography.bodySmall)
@@ -580,11 +580,11 @@ private fun DesktopUi(initialFile: String?) {
 }
 
 @Composable
-private fun GlassCard(selected: Boolean = false, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+private fun GlassCard(selected: Boolean = false, onClick: (() -> Unit)? = null, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val shape = RoundedCornerShape(20.dp)
     val green = Color(0xFF34D399)
     Column(
-        Modifier.fillMaxWidth().clip(shape)
+        modifier.fillMaxWidth().clip(shape)
             .background(if (selected) green.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f))
             .border(if (selected) 2.dp else 1.dp, if (selected) green else Color.White.copy(alpha = 0.10f), shape)
             .let { if (onClick != null) it.clickable(onClick = onClick) else it }
