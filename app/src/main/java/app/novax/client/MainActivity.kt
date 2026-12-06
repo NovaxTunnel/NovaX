@@ -96,7 +96,7 @@ class MainActivity : ComponentActivity() {
         i.data = null
 
         val url = subscriptionUrl
-        if (!url.isNullOrBlank() && url.startsWith("http", true)) {
+        if (!url.isNullOrBlank() && url.startsWith("https://", true)) {
             val sub = Store.addSub("", url)
             Toast.makeText(this, R.string.add_subscription, Toast.LENGTH_SHORT).show()
             MainScope().launch(Dispatchers.IO) { runCatching { Store.refreshSub(sub) } }
