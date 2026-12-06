@@ -2,6 +2,8 @@ package app.novax.desktop
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -13,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,7 +43,7 @@ import kotlinx.coroutines.withContext
 
 private class DesktopPalette(val name: String, val primary: Color, val secondary: Color, val bg: Color, val surface: Color)
 private val PALETTES = listOf(
-    DesktopPalette("نوا", Color(0xFF7C5CFF), Color(0xFF22D3EE), Color(0xFF080B14), Color(0xFF141A2E)),
+    DesktopPalette("نوا", Color(0xFF7C5CFF), Color(0xFF22D3EE), Color(0xFF080B14), Color(0xFF111626)),
     DesktopPalette("اقیانوس", Color(0xFF3B82F6), Color(0xFF14B8A6), Color(0xFF061018), Color(0xFF0E1B26)),
     DesktopPalette("غروب", Color(0xFFFB923C), Color(0xFFF43F5E), Color(0xFF140A0A), Color(0xFF211214)),
     DesktopPalette("جنگل", Color(0xFF22C55E), Color(0xFFA3E635), Color(0xFF07110C), Color(0xFF0F1D15)),
@@ -82,6 +85,8 @@ private fun DesktopUi(initialFile: String?) {
     var status by remember { mutableStateOf("یک فایل کانفیگ انتخاب کنید.") }
     var running by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
+    var connectedSince by remember { mutableStateOf<Long?>(null) }
+    var clockNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var tun by remember { mutableStateOf(false) }
     var systemProxy by remember { mutableStateOf(false) }
     var autoReconnect by remember { mutableStateOf(loadDesktopFlag("autoReconnect", true)) }
@@ -91,6 +96,7 @@ private fun DesktopUi(initialFile: String?) {
     var pingStatus by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val runner = remember { CoreRunner() }
+    LaunchedEffect(Unit) { while (true) { clockNow = System.currentTimeMillis(); delay(1000) } }
 
     fun openConfig(candidate: File) {
         try {
@@ -123,10 +129,12 @@ private fun DesktopUi(initialFile: String?) {
                     if (systemProxy) runner.enableSystemProxy(port.toIntOrNull() ?: error("پورت نامعتبر است"))
                 }
                 running = true
+                connectedSince = System.currentTimeMillis()
                 status = "متصل شد"
             } catch (e: Exception) {
                 withContext(Dispatchers.IO) { runner.stop() }
                 running = false
+                connectedSince = null
                 status = "اجرا ناموفق: ${e.message}"
             } finally { connecting = false }
         }
@@ -137,6 +145,7 @@ private fun DesktopUi(initialFile: String?) {
         scope.launch {
             withContext(Dispatchers.IO) { runner.stop() }
             running = false
+            connectedSince = null
             connecting = false
             status = "قطع شد"
         }
@@ -164,6 +173,7 @@ private fun DesktopUi(initialFile: String?) {
             } catch (e: Exception) {
                 withContext(Dispatchers.IO) { runner.stop() }
                 running = false
+                connectedSince = null
                 status = "تعویض سرور ناموفق: ${e.message}"
             } finally { connecting = false }
         }
@@ -243,13 +253,24 @@ private fun DesktopUi(initialFile: String?) {
                 LaunchedEffect(Unit) { upd0 = withContext(Dispatchers.IO) { Update.latest() } }
                 Text("NovaX", style = MaterialTheme.typography.headlineMedium, color = pal.primary, modifier = Modifier.align(androidx.compose.ui.Alignment.CenterHorizontally))
                 Spacer(Modifier.height(8.dp))
-                Box(Modifier.align(androidx.compose.ui.Alignment.CenterHorizontally).size(170.dp).clip(CircleShape)
-                    .background(if (running) Brush.linearGradient(listOf(Color(0xFF22C55E), Color(0xFF34D399))) else Brush.linearGradient(listOf(pal.primary, pal.secondary)))
-                    .clickable(enabled = config != null && !connecting) { if (running) disconnect() else connect() },
-                    contentAlignment = androidx.compose.ui.Alignment.Center) {
-                    Text(if (connecting) "..." else if (running) "قطع" else "اتصال", color = Color.White, style = MaterialTheme.typography.headlineSmall)
+                DesktopConnectButton(
+                    running = running,
+                    connecting = connecting,
+                    enabled = config != null && !connecting,
+                    primary = pal.primary,
+                    secondary = pal.secondary,
+                    onClick = { if (running) disconnect() else connect() },
+                )
+                Text(if (running) "متصل" else if (connecting) "در حال اتصال…" else status,
+                    color = if (running) Color(0xFF34D399) else if (connecting) Color(0xFFFBBF24) else Color(0xFF8B93AD),
+                    modifier = Modifier.align(androidx.compose.ui.Alignment.CenterHorizontally))
+                if (running) {
+                    val elapsed = ((clockNow - (connectedSince ?: clockNow)).coerceAtLeast(0L) / 1000L)
+                    val hours = elapsed / 3600
+                    val minutes = (elapsed % 3600) / 60
+                    val seconds = elapsed % 60
+                    Text("%02d:%02d:%02d".format(hours, minutes, seconds), color = Color(0xFF8B93AD))
                 }
-                Text(if (running) "متصل" else status, color = if (running) Color(0xFF34D399) else Color(0xFF8B93AD), modifier = Modifier.align(androidx.compose.ui.Alignment.CenterHorizontally))
                 val c = ip
                 val (col, label) = when {
                     c == null -> Color.White to "مشخص نشد"
@@ -544,12 +565,73 @@ private fun GlassCard(selected: Boolean = false, onClick: (() -> Unit)? = null, 
 }
 
 @Composable
+private fun DesktopConnectButton(
+    running: Boolean,
+    connecting: Boolean,
+    enabled: Boolean,
+    primary: Color,
+    secondary: Color,
+    onClick: () -> Unit,
+) {
+    val active = running || connecting
+    val inf = rememberInfiniteTransition(label = "desktop-connect-pulse")
+    val pulse by inf.animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart),
+        label = "desktop-connect-p",
+    )
+    val color by animateColorAsState(
+        if (running) Color(0xFF34D399) else if (connecting) Color(0xFFFBBF24) else primary,
+        label = "desktop-connect-color",
+    )
+    val gradient = when {
+        running -> listOf(Color(0xFF22C55E), Color(0xFF34D399))
+        connecting -> listOf(Color(0xFFFBBF24), Color(0xFFFB7185))
+        else -> listOf(primary, secondary)
+    }
+    Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
+        if (active) repeat(3) { i ->
+            val p = (pulse + i / 3f) % 1f
+            Box(Modifier.size((170 + 100 * p).dp).border(2.dp, color.copy(alpha = (1f - p) * 0.5f), CircleShape))
+        }
+        Box(Modifier.size(210.dp).clip(CircleShape)
+            .background(Brush.radialGradient(listOf(color.copy(alpha = 0.35f), Color.Transparent))))
+        Box(
+            Modifier.size(150.dp).shadow(28.dp, CircleShape, ambientColor = color, spotColor = color)
+                .clip(CircleShape).background(Brush.linearGradient(gradient))
+                .clickable(enabled = enabled) { onClick() },
+            contentAlignment = androidx.compose.ui.Alignment.Center,
+        ) {
+            Text(if (connecting) "…" else "⏻", color = Color.White,
+                style = MaterialTheme.typography.headlineLarge)
+        }
+    }
+}
+
+@Composable
 private fun BottomBar(tab: Int, pal: DesktopPalette, onTab: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().background(pal.surface).padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceAround) {
-        listOf("خانه" to "⌂", "سرورها" to "☰", "رایگان" to "🎁", "تنظیمات" to "⚙").forEachIndexed { i, (name, icon) ->
-            Column(Modifier.clickable { onTab(i) }.padding(horizontal = 12.dp, vertical = 4.dp), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
-                Text(icon, color = if (tab == i) pal.primary else Color(0xFF8B93AD))
-                Text(name, color = if (tab == i) pal.primary else Color(0xFF8B93AD), style = MaterialTheme.typography.bodySmall)
+    val items = listOf("خانه" to "⌂", "سرورها" to "▤", "رایگان" to "✧", "تنظیمات" to "⚙")
+    val shape = RoundedCornerShape(28.dp)
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)
+            .clip(shape).background(Color.White.copy(alpha = 0.07f))
+            .border(1.dp, Color.White.copy(alpha = 0.10f), shape).padding(6.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+    ) {
+        items.forEachIndexed { i, (name, glyph) ->
+            val selected = tab == i
+            Row(
+                Modifier.weight(1f).clip(RoundedCornerShape(22.dp))
+                    .then(if (selected) Modifier.background(Brush.linearGradient(listOf(pal.primary, pal.secondary))) else Modifier)
+                    .clickable { onTab(i) }.padding(vertical = 11.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            ) {
+                Text(glyph, color = if (selected) Color.White else Color(0xFF8B93AD))
+                if (selected) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(name, color = Color.White, style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
     }
