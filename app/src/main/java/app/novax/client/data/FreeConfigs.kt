@@ -111,26 +111,64 @@ object FreeConfigs {
     private const val MAX_LATENCY_MS = 3_500L
     private const val TCP_TIMEOUT_MS = 2_000
 
+    private fun isPublicSourceAddress(address: java.net.InetAddress): Boolean {
+        if (address.isAnyLocalAddress || address.isLoopbackAddress || address.isLinkLocalAddress ||
+            address.isSiteLocalAddress || address.isMulticastAddress) return false
+        val b = address.address.map { it.toInt() and 0xff }
+        if (address is java.net.Inet4Address) {
+            val a = b[0]; val second = b[1]; val third = b[2]
+            if (a == 0 || a == 10 || a == 127 || a >= 224) return false
+            if (a == 100 && second in 64..127) return false
+            if (a == 169 && second == 254) return false
+            if (a == 172 && second in 16..31) return false
+            if (a == 192 && (second == 0 || second == 168)) return false
+            if (a == 198 && second in 18..19) return false
+            if (a == 198 && second == 51 && third == 100) return false
+            if (a == 203 && second == 0 && third == 113) return false
+        } else if (address is java.net.Inet6Address) {
+            if ((b[0] and 0xfe) == 0xfc || (b[0] == 0xfe && (b[1] and 0xc0) == 0x80) || b[0] == 0xff) return false
+            val mapped = b.take(10).all { it == 0 } && b[10] == 0xff && b[11] == 0xff
+            if (mapped && !isPublicSourceAddress(java.net.InetAddress.getByAddress(b.takeLast(4).map { it.toByte() }.toByteArray()))) return false
+        }
+        return true
+    }
+
     private fun download(url: String): String = downloadOnce(url)
 
     private fun downloadOnce(url: String): String {
-        val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 10_000
-        c.readTimeout = 15_000
-        c.setRequestProperty("User-Agent", "NovaX/1.0")
-        c.instanceFollowRedirects = true
-        return c.inputStream.use { input ->
+        val uri = java.net.URI(url)
+        require(uri.scheme.equals("https", true) && !uri.host.isNullOrBlank() &&
+            uri.rawUserInfo == null && uri.fragment == null && uri.port in listOf(-1, 443)) {
+            "منبع کانفیگ باید HTTPS معتبر باشد"
+        }
+        val addresses = java.net.InetAddress.getAllByName(uri.host)
+        require(addresses.isNotEmpty() && addresses.all(::isPublicSourceAddress)) {
+            "مقصد منبع کانفیگ مجاز نیست"
+        }
+        val c = URL(uri.toASCIIString()).openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 10_000
+            c.readTimeout = 15_000
+            c.instanceFollowRedirects = false
+            c.useCaches = false
+            c.requestMethod = "GET"
+            c.setRequestProperty("User-Agent", "NovaX/1.0")
+            require(c.responseCode in 200..299) { "پاسخ منبع کانفیگ معتبر نیست: ${c.responseCode}" }
             val out = ByteArrayOutputStream()
-            val buf = ByteArray(16_384)
-            var total = 0
-            while (true) {
-                val n = input.read(buf)
-                if (n < 0) break
-                total += n
-                if (total > MAX_BYTES_PER_SOURCE) break
-                out.write(buf, 0, n)
+            c.inputStream.use { input ->
+                val buf = ByteArray(16_384)
+                var total = 0
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    require(total <= MAX_BYTES_PER_SOURCE) { "حجم منبع کانفیگ بیش از حد مجاز است" }
+                    out.write(buf, 0, n)
+                }
             }
-            String(out.toByteArray(), Charsets.UTF_8)
+            return String(out.toByteArray(), Charsets.UTF_8)
+        } finally {
+            c.disconnect()
         }
     }
 
