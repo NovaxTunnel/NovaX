@@ -24,7 +24,7 @@ object LinkParser {
     /** Accepts: share links (one per line), base64 subscription body, Xray JSON (object or array). */
     fun parseAny(text: String): List<Profile> {
         fun parseBody(candidate: String): List<Profile> {
-            val value = candidate.removePrefix("\\uFEFF").trim()
+            val value = candidate.removePrefix("\uFEFF").trim()
             if (value.isEmpty()) return emptyList()
             if (value.startsWith("{") || value.startsWith("[")) {
                 parseJson(value).takeIf { it.isNotEmpty() }?.let { return it }
@@ -34,13 +34,13 @@ object LinkParser {
             return value.lineSequence().mapNotNull { parseLine(it) }.toList()
         }
 
-        val raw = text.removePrefix("\\uFEFF").trim()
+        val raw = text.removePrefix("\uFEFF").trim()
         if (raw.isEmpty()) return emptyList()
         parseBody(raw).takeIf { it.isNotEmpty() }?.let { return it }
 
         // Providers commonly wrap YAML, JSON, or share links in standard or URL-safe Base64.
         val decoded = runCatching { b64(raw) }.getOrNull()
-            ?.removePrefix("\\uFEFF")?.trim()
+            ?.removePrefix("\uFEFF")?.trim()
             ?.takeIf { it.isNotEmpty() && it != raw }
             ?: return emptyList()
         return parseBody(decoded)
