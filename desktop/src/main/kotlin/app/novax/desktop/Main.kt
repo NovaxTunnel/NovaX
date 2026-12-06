@@ -42,6 +42,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
@@ -122,7 +123,15 @@ private fun DesktopUi(initialFile: String?) {
     var running by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
     var tun by remember { mutableStateOf(false) }
-    var systemProxy by remember { mutableStateOf(false) }
+    var systemProxy by remember { mutableStateOf(true) }
+    var connectedAt by remember { mutableStateOf(0L) }
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    var rxSpeed by remember { mutableStateOf(0L) }
+    var txSpeed by remember { mutableStateOf(0L) }
+    var rxTotal by remember { mutableStateOf(0L) }
+    var txTotal by remember { mutableStateOf(0L) }
+    var selectedNode by remember { mutableStateOf<DesktopNode?>(null) }
+    var originalFile by remember { mutableStateOf<File?>(null) }
     var port by remember { mutableStateOf("7890") }
     var pingBusy by remember { mutableStateOf(false) }
     var pingStatus by remember { mutableStateOf("") }
@@ -165,6 +174,11 @@ private fun DesktopUi(initialFile: String?) {
     }
 
     val runner = remember { CoreRunner() }
+    LaunchedEffect(Unit) {
+        // A crash or force-close can leave Windows pointing at a dead local proxy: restore it at startup and on exit.
+        withContext(Dispatchers.IO) { runCatching { runner.restoreSystemProxy() } }
+        Runtime.getRuntime().addShutdownHook(Thread { runCatching { runner.stop() } })
+    }
 
     fun toggleConnection() {
         if (connecting) return
@@ -189,8 +203,8 @@ private fun DesktopUi(initialFile: String?) {
             scope.launch {
                 try {
                     withContext(Dispatchers.IO) {
-                        runner.start(engine, selected, tun, selectedPort)
-                        if (systemProxy) runner.enableSystemProxy(selectedPort)
+                        runner.start(engine, selected, tun && engine != Engine.WIREGUARD, selectedPort)
+                        if (systemProxy && !(tun && engine != Engine.WIREGUARD)) runner.enableSystemProxy(selectedPort)
                     }
                     running = true
                     status = "متصل شد"
@@ -202,6 +216,24 @@ private fun DesktopUi(initialFile: String?) {
                     connecting = false
                 }
             }
+        }
+    }
+
+    LaunchedEffect(running) {
+        if (!running) { rxSpeed = 0; txSpeed = 0; return@LaunchedEffect }
+        connectedAt = System.currentTimeMillis(); rxTotal = 0; txTotal = 0
+        val base = withContext(Dispatchers.IO) { NetStats.read(tun && engine != Engine.WIREGUARD) }
+        var last = base
+        while (true) {
+            delay(1000)
+            nowMs = System.currentTimeMillis()
+            val cur = withContext(Dispatchers.IO) { NetStats.read(tun && engine != Engine.WIREGUARD) }
+            if (cur != null && last != null && base != null) {
+                val d = 1
+                rxSpeed = (cur.first - last.first).coerceAtLeast(0) / d; txSpeed = (cur.second - last.second).coerceAtLeast(0) / d
+                rxTotal = (cur.first - base.first).coerceAtLeast(0) / d; txTotal = (cur.second - base.second).coerceAtLeast(0) / d
+            }
+            last = cur
         }
     }
 
@@ -272,13 +304,20 @@ private fun DesktopUi(initialFile: String?) {
         }
     }
 
-    fun openConfig(candidate: File) {
+    fun openConfig(original: File) {
         try {
+            var candidate = original
             // The file decides the engine: .conf -> WireGuard, sing-box JSON vs Xray JSON, .yaml -> Mihomo.
-            val target = detectEngine(candidate) ?: engine
+            var target = detectEngine(candidate) ?: engine
+            if (tun && target == Engine.XRAY) {
+                // Xray has no TUN: convert the Xray outbound to a sing-box config (v2rayN does the same).
+                candidate = File(System.getProperty("user.home"), ".novax/subscription-configs/" + original.nameWithoutExtension + "-tun.json")
+                    .also { it.parentFile.mkdirs(); it.writeText(SingBoxLink.fromXray(original.readText())) }
+                target = Engine.SINGBOX
+            }
+            originalFile = original
             validate(candidate, target)
             engine = target
-            if (target == Engine.XRAY || target == Engine.WIREGUARD) tun = false
             config = candidate
             pingStatus = ""
             status = "فایل معتبر: ${candidate.name} (${target.label})"
@@ -288,12 +327,43 @@ private fun DesktopUi(initialFile: String?) {
         if (initialFile != null && !running) File(initialFile).takeIf { it.isFile }?.let { openConfig(it) }
     }
 
-    fun openDesktopNode(node: DesktopNode) {
+    suspend fun startCoreNow() {
+        val selected = config ?: return
+        val selectedPort = port.toIntOrNull()?.takeIf { it in 1..65535 } ?: 7890
+        connecting = true
+        try {
+            withContext(Dispatchers.IO) {
+                runner.start(engine, selected, tun && engine != Engine.WIREGUARD, selectedPort)
+                if (systemProxy && !(tun && engine != Engine.WIREGUARD)) runner.enableSystemProxy(selectedPort)
+            }
+            running = true
+            status = "متصل شد"
+        } catch (e: Exception) {
+            withContext(Dispatchers.IO) { runner.stop() }
+            running = false
+            status = "اتصال ناموفق بود: ${e.message ?: "خطای نامشخص"}"
+        } finally { connecting = false }
+    }
+
+    /** Opens a subscription node. With TUN on, share links become sing-box configs (like v2rayN). Switching while connected reconnects. */
+    fun openDesktopNode(node: DesktopNode, goHome: Boolean = true) {
         try {
             val p = port.toIntOrNull()?.takeIf { it in 1..65534 } ?: 7890
-            val file = DesktopSubscriptionStore.materialize(node, p)
-            openConfig(file)
-            tab = 0
+            selectedNode = node
+            val file = if (tun && node.kind == "share") {
+                File(System.getProperty("user.home"), ".novax/subscription-configs/" + node.id + "-tun.json")
+                    .also { it.parentFile.mkdirs(); it.writeText(SingBoxLink.build(node.raw)) }
+            } else DesktopSubscriptionStore.materialize(node, p)
+            if (running) {
+                scope.launch {
+                    connecting = true
+                    withContext(Dispatchers.IO) { runner.stop() }
+                    running = false
+                    openConfig(file)
+                    startCoreNow()
+                }
+            } else openConfig(file)
+            if (goHome) tab = 0
         } catch (e: Exception) { status = "باز کردن کانفیگ ناموفق بود: ${e.message}" }
     }
     suspend fun testDesktopNode(node: DesktopNode): Long = withContext(Dispatchers.IO) {
@@ -310,6 +380,9 @@ private fun DesktopUi(initialFile: String?) {
     MaterialTheme(colorScheme = darkColorScheme(
         primary = pal.primary, secondary = pal.secondary, background = pal.bg, surface = pal.surface,
         surfaceVariant = pal.surface, onSurface = Color(0xFFF1F5FF), onBackground = Color(0xFFF1F5FF),
+    ), shapes = Shapes(
+        extraSmall = RoundedCornerShape(10.dp), small = RoundedCornerShape(14.dp), medium = RoundedCornerShape(20.dp),
+        large = RoundedCornerShape(24.dp), extraLarge = RoundedCornerShape(28.dp),
     )) {
       Surface(Modifier.fillMaxSize(), color = pal.bg) {
         Column(Modifier.fillMaxSize()) {
@@ -341,42 +414,45 @@ private fun DesktopUi(initialFile: String?) {
             ) {
             DesktopConnectButton(running, connecting, pal.primary, pal.secondary, ::toggleConnection)
             Text(
-                if (running) "متصل" else if (connecting) "در حال اتصال…" else status,
+                if (running) "متصل • " + fmtDur(nowMs - connectedAt) else if (connecting) "در حال اتصال…" else status,
                 color = if (running) Color(0xFF34D399) else if (connecting) Color(0xFFFBBF24) else Color(0xFF8B93AD),
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.fillMaxWidth(),
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
-            Card(
-                Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = pal.surface.copy(alpha = 0.96f)),
-            ) {
-                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Box(Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)).background(pal.primary.copy(alpha = 0.18f)), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                        Text("☁", color = pal.secondary, fontSize = 23.sp)
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("سرور انتخاب‌شده", color = Color(0xFF8B93AD), style = MaterialTheme.typography.labelMedium)
-                        Text(config?.nameWithoutExtension ?: "هیچ سروری انتخاب نشده", color = Color(0xFFF1F5FF), style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                        if (config != null) Text(engine.label, color = Color(0xFF8B93AD), style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
             if (running) {
-                Card(Modifier.fillMaxWidth()) {
-                    Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column {
-                            Text("IP عمومی", style = MaterialTheme.typography.labelMedium)
-                            Text(publicIp, style = MaterialTheme.typography.titleMedium)
-                            if (publicCountry.isNotBlank()) Text(publicCountry, style = MaterialTheme.typography.bodySmall)
+                val code = publicFlag.codePoints().toArray().filter { it in 0x1F1E6..0x1F1FF }.map { ('A'.code + it - 0x1F1E6).toChar() }.joinToString("")
+                val ok = publicCountry.isNotBlank() || code.isNotBlank()
+                GlassBox(accent = if (ok) Color(0xFF34D399) else Color.White) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("IP شما", color = Color(0xFF8B93AD), style = MaterialTheme.typography.labelMedium)
+                            Text(publicIp, color = Color(0xFFF1F5FF), style = MaterialTheme.typography.titleLarge, maxLines = 1)
+                            if (publicCountry.isNotBlank() || code.isNotBlank()) Text(listOf(publicCountry, code).filter { it.isNotBlank() }.joinToString(" • "), color = Color(0xFF8B93AD), style = MaterialTheme.typography.bodySmall)
                         }
-                        Text(publicFlag, style = MaterialTheme.typography.headlineMedium)
+                        if (code.length == 2) FlagImage(code, java.net.Proxy(java.net.Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port.toIntOrNull() ?: 7890)), Modifier.size(width = 56.dp, height = 40.dp))
+                    }
+                }
+                GlassBox {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+                            Text("↓ دانلود", color = Color(0xFF34D399), style = MaterialTheme.typography.labelMedium)
+                            Text(fmtBytes(rxSpeed) + "/s", color = Color(0xFFF1F5FF), style = MaterialTheme.typography.titleMedium)
+                            Text("کل: " + fmtBytes(rxTotal), color = Color(0xFF8B93AD), style = MaterialTheme.typography.bodySmall)
+                        }
+                        Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+                            Text("↑ آپلود", color = Color(0xFF22D3EE), style = MaterialTheme.typography.labelMedium)
+                            Text(fmtBytes(txSpeed) + "/s", color = Color(0xFFF1F5FF), style = MaterialTheme.typography.titleMedium)
+                            Text("کل: " + fmtBytes(txTotal), color = Color(0xFF8B93AD), style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
             }
-
+            GlassBox(onClick = { tab = 1 }) {
+                Text("سرور انتخاب‌شده", color = Color(0xFF8B93AD), style = MaterialTheme.typography.labelMedium)
+                Text(selectedNode?.let { it.name } ?: config?.nameWithoutExtension ?: "هیچ سروری انتخاب نشده", color = Color(0xFFF1F5FF), style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                if (config != null) Text(engine.label + if (tun && engine != Engine.WIREGUARD) " • TUN" else " • پراکسی سیستم", color = Color(0xFF8B93AD), style = MaterialTheme.typography.bodySmall)
+            }
             }
             AnimatedVisibility(
                 visible = tab == 1 && serverSection == 0,
@@ -442,7 +518,7 @@ private fun DesktopUi(initialFile: String?) {
                     Button(enabled = !running, onClick = {
                         val dialog = FileDialog(null as Frame?, "انتخاب کانفیگ", FileDialog.LOAD)
                         dialog.isVisible = true
-                        if (dialog.file != null) openConfig(File(dialog.directory, dialog.file))
+                        if (dialog.file != null) { selectedNode = null; openConfig(File(dialog.directory, dialog.file)) }
                     }) { Text("وارد کردن فایل") }
                     val activeSub = subscriptions.firstOrNull { it.id == selectedSubId }
                     if (activeSub != null) {
@@ -625,7 +701,7 @@ private fun DesktopUi(initialFile: String?) {
                 Text("استفاده از پراکسی سیستم Windows")
             }
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Checkbox(checked = tun, onCheckedChange = { tun = it }, enabled = !running && engine == Engine.SINGBOX)
+                Checkbox(checked = tun, onCheckedChange = { v -> tun = v; (selectedNode?.let { openDesktopNode(it, goHome = false) } ?: originalFile?.let { openConfig(it) }) }, enabled = !connecting)
                 Text("حالت TUN با sing-box؛ نیازمند اجرای Administrator")
             }
             Text(status)
@@ -691,7 +767,7 @@ private fun DesktopConnectButton(running: Boolean, connecting: Boolean, primary:
             }
             Box(Modifier.size(210.dp).clip(CircleShape).background(Brush.radialGradient(listOf(tint.copy(alpha = 0.32f), Color.Transparent))))
             Box(Modifier.size(150.dp).clip(CircleShape).background(Brush.linearGradient(if (running) listOf(Color(0xFF34D399), secondary) else if (connecting) listOf(Color(0xFFFBBF24), Color(0xFFFB7185)) else listOf(primary, secondary))).clickable(enabled = !connecting, onClick = onClick), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                Text(if (running) "✓" else if (connecting) "…" else "⏻", color = Color.White, fontSize = 58.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Light)
+                Text(if (connecting) "…" else "⏻", color = Color.White, fontSize = 58.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Light)
             }
         }
     }
@@ -761,7 +837,7 @@ private fun extractEndpoint(file: File, engine: Engine): Pair<String, Int> {
 }
 
 /** Minimal JSON writer (the desktop module has no JSON library). */
-private fun toJson(v: Any?): String = when (v) {
+internal fun toJson(v: Any?): String = when (v) {
     null -> "null"
     is Boolean, is Number -> v.toString()
     is Map<*, *> -> v.entries.joinToString(",", "{", "}") { toJson(it.key.toString()) + ":" + toJson(it.value) }
@@ -938,7 +1014,7 @@ private fun singBoxConfigText(file: File, tun: Boolean, port: Int): String {
     val kept = if (tun) existing.filter { it["type"] != "tun" } else existing
     val added = mutableListOf<Map<String, Any?>>()
     if (tun) added += linkedMapOf(
-        "type" to "tun", "tag" to "novax-tun", "address" to listOf("172.19.0.1/30"),
+        "type" to "tun", "tag" to "novax-tun", "interface_name" to "NovaX-TUN", "address" to listOf("172.19.0.1/30"),
         "auto_route" to true, "strict_route" to true, "stack" to "mixed",
     )
     val localProxy = kept.firstOrNull { inbound ->
@@ -1099,17 +1175,18 @@ internal class CoreRunner {
                     @Suppress("UNCHECKED_CAST")
                     val tunConfig = (root["tun"] as? MutableMap<String, Any?>) ?: linkedMapOf<String, Any?>().also { root["tun"] = it }
                     tunConfig["enable"] = true
+                    tunConfig.putIfAbsent("device", "NovaX-TUN")
                     tunConfig.putIfAbsent("stack", "system")
                     tunConfig.putIfAbsent("auto-route", true)
                     tunConfig.putIfAbsent("strict-route", true)
-                    check(isAdministrator()) { "برای TUN برنامه را با Run as administrator اجرا کنید." }
+                    check(isAdministrator()) { "حالت TUN به دسترسی مدیر (Administrator) نیاز دارد. روی NovaX راست‌کلیک کن و «Run as administrator» را بزن، یا حالت TUN را خاموش کن." }
                 }
                 target.writeText(Yaml().dump(root))
             }
             Engine.XRAY -> target.writeText(xrayConfigText(config, port))
             Engine.SINGBOX -> {
                 target.writeText(singBoxConfigText(config, tun, port))
-                if (tun) check(isAdministrator()) { "برای TUN برنامه را با Run as administrator اجرا کنید." }
+                if (tun) check(isAdministrator()) { "حالت TUN به دسترسی مدیر (Administrator) نیاز دارد. روی NovaX راست‌کلیک کن و «Run as administrator» را بزن، یا حالت TUN را خاموش کن." }
             }
             Engine.WIREGUARD -> target.writeText(wireGuardXrayConfig(config.readText(), port))
         }
@@ -1164,7 +1241,7 @@ internal class CoreRunner {
         restoreSystemProxy()
     }
 
-    private fun restoreSystemProxy() {
+    fun restoreSystemProxy() {
         if (!proxyBackup.isFile) return
         val values = proxyBackup.readLines()
         if (values.isNotEmpty()) {
@@ -1335,6 +1412,7 @@ internal object DesktopSubscriptionStore {
     }
 
     private fun parseNodes(body: String): List<DesktopNode> {
+        XraySplit.split(body)?.let { if (it.isNotEmpty()) return it }
         val yamlRoot = runCatching { org.yaml.snakeyaml.Yaml().load<Any>(body) as? Map<*, *> }.getOrNull()
         if (yamlRoot != null && (yamlRoot["proxies"] is List<*> ||
                 yamlRoot["proxy-providers"] is Map<*, *> || yamlRoot["proxy-groups"] is List<*> ||
