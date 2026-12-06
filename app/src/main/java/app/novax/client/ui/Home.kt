@@ -214,7 +214,19 @@ private fun IpCard(connected: Boolean) {
     val real by IpInfo.real.collectAsStateWithLifecycle()
     val cur by IpInfo.current.collectAsStateWithLifecycle()
     LaunchedEffect(connected) {
-        if (connected) { delay(2500); IpInfo.refresh(true) } else IpInfo.refresh(false)
+        if (connected) {
+            repeat(5) { attempt ->
+                delay(if (attempt == 0) 2500 else 1800)
+                IpInfo.refresh(true)
+                if (IpInfo.current.value != null) return@LaunchedEffect
+            }
+        } else {
+            repeat(3) { attempt ->
+                IpInfo.refresh(false)
+                if (IpInfo.current.value != null) return@LaunchedEffect
+                if (attempt < 2) delay(1800)
+            }
+        }
     }
     val c = cur
     val r = real
