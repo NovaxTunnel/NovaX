@@ -2,8 +2,16 @@ package app.novax.desktop
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CardGiftcard
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.runtime.*
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -12,6 +20,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.*
 import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.background
@@ -23,10 +32,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberWindowState
 import org.yaml.snakeyaml.Yaml
 import java.awt.FileDialog
 import java.awt.Frame
@@ -59,8 +72,30 @@ private val PALETTES = listOf(
     DesktopPalette("آمولد", Color(0xFF8B5CF6), Color(0xFF06B6D4), Color(0xFF000000), Color(0xFF0B0B0F)),
 )
 private val themeFile get() = File(System.getProperty("user.home"), ".novax/theme.txt")
+private val glowFile get() = File(System.getProperty("user.home"), ".novax/glow.txt")
+private val proxyModeFile get() = File(System.getProperty("user.home"), ".novax/proxy-mode.txt")
+private val portFile get() = File(System.getProperty("user.home"), ".novax/port.txt")
 private fun loadTheme(): Int = runCatching { themeFile.readText().trim().toInt() }.getOrDefault(0).coerceIn(0, PALETTES.lastIndex)
 private fun saveTheme(i: Int) { runCatching { themeFile.parentFile.mkdirs(); themeFile.writeText(i.toString()) } }
+private fun loadGlow(): Boolean = runCatching { glowFile.readText().trim() != "0" }.getOrDefault(true)
+private fun saveGlow(on: Boolean) { runCatching { glowFile.parentFile.mkdirs(); glowFile.writeText(if (on) "1" else "0") } }
+
+/** Same idea as v2rayN system-proxy modes. */
+internal enum class ProxyMode(val label: String) {
+    SET("تنظیم پراکسی سیستم"),
+    CLEAR("پاک کردن پراکسی سیستم"),
+    KEEP("بدون تغییر پراکسی سیستم"),
+}
+private fun loadProxyMode(): ProxyMode = runCatching {
+    when (proxyModeFile.readText().trim().uppercase()) {
+        "CLEAR" -> ProxyMode.CLEAR
+        "KEEP" -> ProxyMode.KEEP
+        else -> ProxyMode.SET
+    }
+}.getOrDefault(ProxyMode.SET)
+private fun saveProxyMode(m: ProxyMode) { runCatching { proxyModeFile.parentFile.mkdirs(); proxyModeFile.writeText(m.name) } }
+private fun loadPort(): String = runCatching { portFile.readText().trim() }.getOrNull()?.takeIf { it.toIntOrNull() in 1..65535 } ?: "7890"
+private fun savePort(p: String) { runCatching { portFile.parentFile.mkdirs(); portFile.writeText(p) } }
 
 internal enum class Engine(val label: String) {
     XRAY("Xray"), CLASH("Mihomo"), SINGBOX("sing-box"),
@@ -111,8 +146,23 @@ private fun localProxyFor(engine: Engine, file: File, fallbackPort: Int): java.n
 }.getOrNull()
 
 /** A path passed on the command line (Windows "Open with" / drag onto the exe) is opened on start. */
-fun main(args: Array<String>) = application {
-    Window(onCloseRequest = ::exitApplication, title = "NovaX") { DesktopUi(args.firstOrNull()) }
+fun main(args: Array<String>) {
+    // Prepare cores BEFORE the window appears so Connect never waits on extract/AV scan.
+    Thread({ runCatching { CoreRunner.prepareCoresAtStartup() } }, "novax-core-warm").apply {
+        isDaemon = true
+        priority = Thread.NORM_PRIORITY + 1
+        start()
+    }
+    application {
+        val state = rememberWindowState(size = DpSize(420.dp, 780.dp))
+        Window(
+            onCloseRequest = ::exitApplication,
+            title = "NovaX",
+            state = state,
+        ) {
+            DesktopUi(args.firstOrNull())
+        }
+    }
 }
 
 @Composable
@@ -123,7 +173,7 @@ private fun DesktopUi(initialFile: String?) {
     var running by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
     var tun by remember { mutableStateOf(false) }
-    var systemProxy by remember { mutableStateOf(true) }
+    var proxyMode by remember { mutableStateOf(loadProxyMode()) }
     var connectedAt by remember { mutableStateOf(0L) }
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     var rxSpeed by remember { mutableStateOf(0L) }
@@ -132,7 +182,7 @@ private fun DesktopUi(initialFile: String?) {
     var txTotal by remember { mutableStateOf(0L) }
     var selectedNode by remember { mutableStateOf<DesktopNode?>(null) }
     var originalFile by remember { mutableStateOf<File?>(null) }
-    var port by remember { mutableStateOf("7890") }
+    var port by remember { mutableStateOf(loadPort()) }
     var pingBusy by remember { mutableStateOf(false) }
     var pingStatus by remember { mutableStateOf("") }
     var publicIp by remember { mutableStateOf("در حال دریافت...") }
@@ -148,13 +198,10 @@ private fun DesktopUi(initialFile: String?) {
     var nodePings by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var nodesPingBusy by remember { mutableStateOf(false) }
     var themeIdx by remember { mutableStateOf(loadTheme()) }
-    var updateInfo by remember { mutableStateOf<Update.Info?>(null) }
+    var glowOn by remember { mutableStateOf(loadGlow()) }
     var tab by remember { mutableStateOf(0) }
     var serverSection by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) {
-        updateInfo = withContext(Dispatchers.IO) { Update.latest() }
-    }
 
     fun chooseSubscription(id: String) {
         selectedSubId = id
@@ -179,8 +226,9 @@ private fun DesktopUi(initialFile: String?) {
 
     val runner = remember { CoreRunner() }
     LaunchedEffect(Unit) {
-        // A crash or force-close can leave Windows pointing at a dead local proxy: restore it at startup and on exit.
-        withContext(Dispatchers.IO) { runCatching { runner.restoreSystemProxy() } }
+        // Never block the UI. Proxy restore + any remaining core prep run in the background.
+        scope.launch(Dispatchers.IO) { runCatching { runner.restoreSystemProxy() } }
+        scope.launch(Dispatchers.IO) { runCatching { CoreRunner.prepareCoresAtStartup() } }
         Runtime.getRuntime().addShutdownHook(Thread { runCatching { runner.stop() } })
     }
 
@@ -204,20 +252,32 @@ private fun DesktopUi(initialFile: String?) {
             val selectedPort = port.toIntOrNull()?.takeIf { it in 1..65535 }
                 ?: run { status = "پورت نامعتبر است"; return }
             connecting = true
+            status = "در حال اتصال…"
             scope.launch {
                 try {
                     withContext(Dispatchers.IO) {
                         runner.start(engine, selected, tun && engine != Engine.WIREGUARD, selectedPort)
-                        if (systemProxy && !(tun && engine != Engine.WIREGUARD)) runner.enableSystemProxy(selectedPort)
                     }
+                    // Connected as soon as core is up — proxy never blocks this state.
                     running = true
-                    status = "متصل شد"
-                } catch (e: Exception) {
-                    withContext(Dispatchers.IO) { runner.stop() }
-                    running = false
-                    status = "اتصال ناموفق بود: ${e.message ?: "خطای نامشخص"}"
-                } finally {
                     connecting = false
+                    status = "متصل شد"
+                    if (!(tun && engine != Engine.WIREGUARD)) {
+                        scope.launch(Dispatchers.IO) {
+                            runCatching {
+                                when (proxyMode) {
+                                    ProxyMode.SET -> runner.enableSystemProxy(selectedPort)
+                                    ProxyMode.CLEAR -> runner.clearSystemProxyOnly()
+                                    ProxyMode.KEEP -> {}
+                                }
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    withContext(Dispatchers.IO) { runCatching { runner.stop() } }
+                    running = false
+                    connecting = false
+                    status = "اتصال ناموفق بود: ${e.message ?: "خطای نامشخص"}"
                 }
             }
         }
@@ -241,7 +301,7 @@ private fun DesktopUi(initialFile: String?) {
         }
     }
 
-    LaunchedEffect(running, tun, systemProxy, port, engine, config) {
+    LaunchedEffect(running, tun, proxyMode, port, engine, config) {
         if (!running) {
             publicIp = "پس از اتصال نمایش داده می‌شود"
             publicCountry = ""
@@ -250,10 +310,11 @@ private fun DesktopUi(initialFile: String?) {
             val fallbackPort = port.toIntOrNull()?.takeIf { it in 1..65535 } ?: 7890
             // Query through the core's own loopback inbound. Do not use NO_PROXY in TUN mode:
             // that would report the machine's direct ISP address instead of the tunnel egress.
+            val preferLocal = proxyMode != ProxyMode.KEEP || config != null
             val routeProxy = if (config != null) {
                 localProxyFor(engine, config!!, fallbackPort)
-                    ?: if (systemProxy) java.net.Proxy(java.net.Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", fallbackPort)) else null
-            } else if (systemProxy) {
+                    ?: if (preferLocal) java.net.Proxy(java.net.Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", fallbackPort)) else null
+            } else if (preferLocal) {
                 java.net.Proxy(java.net.Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", fallbackPort))
             } else null
             if (routeProxy == null) {
@@ -335,18 +396,31 @@ private fun DesktopUi(initialFile: String?) {
         val selected = config ?: return
         val selectedPort = port.toIntOrNull()?.takeIf { it in 1..65535 } ?: 7890
         connecting = true
+        status = "در حال اتصال…"
         try {
             withContext(Dispatchers.IO) {
                 runner.start(engine, selected, tun && engine != Engine.WIREGUARD, selectedPort)
-                if (systemProxy && !(tun && engine != Engine.WIREGUARD)) runner.enableSystemProxy(selectedPort)
             }
             running = true
+            connecting = false
             status = "متصل شد"
+            if (!(tun && engine != Engine.WIREGUARD)) {
+                scope.launch(Dispatchers.IO) {
+                    runCatching {
+                        when (proxyMode) {
+                            ProxyMode.SET -> runner.enableSystemProxy(selectedPort)
+                            ProxyMode.CLEAR -> runner.clearSystemProxyOnly()
+                            ProxyMode.KEEP -> {}
+                        }
+                    }
+                }
+            }
         } catch (e: Exception) {
-            withContext(Dispatchers.IO) { runner.stop() }
+            withContext(Dispatchers.IO) { runCatching { runner.stop() } }
             running = false
+            connecting = false
             status = "اتصال ناموفق بود: ${e.message ?: "خطای نامشخص"}"
-        } finally { connecting = false }
+        }
     }
 
     /** Opens a subscription node. With TUN on, share links become sing-box configs (like v2rayN). Switching while connected reconnects. */
@@ -381,33 +455,43 @@ private fun DesktopUi(initialFile: String?) {
     }
 
     val pal = PALETTES[themeIdx]
+    val textHi = Color(0xFFF1F5FF)
+    val textLo = Color(0xFF8B93AD)
     MaterialTheme(colorScheme = darkColorScheme(
         primary = pal.primary, secondary = pal.secondary, background = pal.bg, surface = pal.surface,
-        surfaceVariant = pal.surface, onSurface = Color(0xFFF1F5FF), onBackground = Color(0xFFF1F5FF),
+        surfaceVariant = pal.surface, onSurface = textHi, onBackground = textHi,
+        onPrimary = Color.White, onSurfaceVariant = textLo,
     ), shapes = Shapes(
         extraSmall = RoundedCornerShape(10.dp), small = RoundedCornerShape(14.dp), medium = RoundedCornerShape(20.dp),
         large = RoundedCornerShape(24.dp), extraLarge = RoundedCornerShape(28.dp),
     )) {
-      Surface(Modifier.fillMaxSize(), color = pal.bg) {
-        Column(Modifier.fillMaxSize()) {
-          updateInfo?.let { update ->
-            Row(
-              Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-                .clip(RoundedCornerShape(14.dp)).background(pal.primary)
-                .clickable {
-                  runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(update.url)) }
-                }.padding(horizontal = 14.dp, vertical = 11.dp),
-              verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-            ) {
-              Column {
-                Text("نسخهٔ جدید ${update.tag} منتشر شده", color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-                Text("برای دانلود کلیک کنید", color = Color.White.copy(alpha = 0.88f), style = MaterialTheme.typography.bodySmall)
+      // Same dual radial glow as Android NovaBackground
+      Box(
+        Modifier
+          .fillMaxSize()
+          .background(pal.bg)
+          .drawBehind {
+              if (glowOn) {
+                  drawRect(
+                      Brush.radialGradient(
+                          colors = listOf(pal.primary.copy(alpha = 0.30f), Color.Transparent),
+                          center = Offset(size.width * 0.1f, size.height * 0.02f),
+                          radius = size.width * 1.0f,
+                      )
+                  )
+                  drawRect(
+                      Brush.radialGradient(
+                          colors = listOf(pal.secondary.copy(alpha = 0.16f), Color.Transparent),
+                          center = Offset(size.width * 0.95f, size.height * 0.55f),
+                          radius = size.width * 0.9f,
+                      )
+                  )
               }
-            }
-          }
+          },
+      ) {
+        Column(Modifier.fillMaxSize()) {
           Column(
             Modifier.weight(1f).fillMaxWidth()
-                .background(Brush.radialGradient(listOf(pal.primary.copy(alpha = 0.30f), pal.bg)))
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 16.dp)
                 .animateContentSize(tween(240)),
@@ -415,10 +499,10 @@ private fun DesktopUi(initialFile: String?) {
           ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Box(Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(Brush.linearGradient(listOf(pal.primary, pal.secondary))), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                    Text("ϟ", color = Color.White, fontSize = 22.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                    Icon(Icons.Rounded.Bolt, null, tint = Color.White, modifier = Modifier.size(20.dp))
                 }
                 Spacer(Modifier.width(10.dp))
-                Text("NovaX", fontSize = 22.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = Color(0xFFF1F5FF))
+                Text("NovaX", fontSize = 22.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = textHi)
             }
             if (tab == 1) {
                 TabRow(selectedTabIndex = serverSection, containerColor = Color.Transparent, contentColor = pal.secondary) {
@@ -431,6 +515,7 @@ private fun DesktopUi(initialFile: String?) {
                 enter = fadeIn(tween(240)) + slideInHorizontally(tween(260)) { it / 18 },
                 exit = fadeOut(tween(160)) + slideOutHorizontally(tween(180)) { -it / 24 },
             ) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             DesktopConnectButton(running, connecting, pal.primary, pal.secondary, ::toggleConnection)
             Text(
                 if (running) "متصل • " + fmtDur(nowMs - connectedAt) else if (connecting) "در حال اتصال…" else status,
@@ -446,7 +531,7 @@ private fun DesktopUi(initialFile: String?) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("IP شما", color = Color(0xFF8B93AD), style = MaterialTheme.typography.labelMedium)
-                            Text(publicIp, color = Color(0xFFF1F5FF), style = MaterialTheme.typography.titleLarge, maxLines = 1)
+                            Text(publicIp, color = Color(0xFFF1F5FF), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                             if (publicCountry.isNotBlank() || code.isNotBlank()) Text(listOf(publicCountry, code).filter { it.isNotBlank() }.joinToString(" • "), color = Color(0xFF8B93AD), style = MaterialTheme.typography.bodySmall)
                         }
                         if (code.length == 2) FlagImage(code, java.net.Proxy(java.net.Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port.toIntOrNull() ?: 7890)), Modifier.size(width = 56.dp, height = 40.dp))
@@ -470,7 +555,17 @@ private fun DesktopUi(initialFile: String?) {
             GlassBox(onClick = { tab = 1 }) {
                 Text("سرور انتخاب‌شده", color = Color(0xFF8B93AD), style = MaterialTheme.typography.labelMedium)
                 Text(selectedNode?.let { it.name } ?: config?.nameWithoutExtension ?: "هیچ سروری انتخاب نشده", color = Color(0xFFF1F5FF), style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                if (config != null) Text(engine.label + if (tun && engine != Engine.WIREGUARD) " • TUN" else " • پراکسی سیستم", color = Color(0xFF8B93AD), style = MaterialTheme.typography.bodySmall)
+                if (config != null) Text(
+                    engine.label + when {
+                        tun && engine != Engine.WIREGUARD -> " • TUN"
+                        proxyMode == ProxyMode.SET -> " • پراکسی سیستم"
+                        proxyMode == ProxyMode.CLEAR -> " • بدون پراکسی سیستم"
+                        else -> " • پراکسی دستی"
+                    },
+                    color = Color(0xFF8B93AD),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             }
             }
             AnimatedVisibility(
@@ -713,54 +808,136 @@ private fun DesktopUi(initialFile: String?) {
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Text("پورت پراکسی محلی")
                 Spacer(Modifier.width(10.dp))
-                OutlinedTextField(port, { port = it.filter(Char::isDigit).take(5) }, modifier = Modifier.width(110.dp), singleLine = true)
+                OutlinedTextField(
+                    port,
+                    {
+                        port = it.filter(Char::isDigit).take(5)
+                        if (port.toIntOrNull() in 1..65535) savePort(port)
+                    },
+                    modifier = Modifier.width(110.dp),
+                    singleLine = true,
+                    enabled = !running,
+                )
             }
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Checkbox(checked = systemProxy, onCheckedChange = { systemProxy = it }, enabled = !running)
-                Text("استفاده از پراکسی سیستم Windows")
+            Text("پراکسی سیستم (مثل v2rayN)", style = MaterialTheme.typography.titleMedium)
+            Text("SET = مثل Set system proxy در v2rayN · CLEAR = خاموش کردن پراکسی · KEEP = دست نزن", color = Color(0xFF8B93AD), style = MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ProxyMode.entries.forEach { mode ->
+                    val selected = proxyMode == mode
+                    FilterChip(
+                        selected = selected,
+                        onClick = { if (!running) { proxyMode = mode; saveProxyMode(mode) } },
+                        enabled = !running,
+                        label = { Text(mode.label, fontSize = 12.sp) },
+                    )
+                }
             }
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Checkbox(checked = tun, onCheckedChange = { v -> tun = v; (selectedNode?.let { openDesktopNode(it, goHome = false) } ?: originalFile?.let { openConfig(it) }) }, enabled = !connecting)
-                Text("حالت TUN با sing-box؛ نیازمند اجرای Administrator")
+                Text("حالت TUN (مثل v2rayN) — Administrator لازم است")
             }
             Text(status)
-            Text("برای TUN باید برنامه را با Run as administrator اجرا کنید. در حالت TUN، ورودی tun در نسخهٔ کاری کانفیگ Mihomo یا sing-box فعال می‌شود. WireGuard با Xray اجرا می‌شود و فقط پراکسی محلی HTTP (پورت بالا) و SOCKS (پورت بعدی) می‌سازد.", style = MaterialTheme.typography.bodySmall)
+            Text("TUN برای برنامه‌هایی است که پراکسی سیستم را رعایت نمی‌کنند. با Run as administrator اجرا کن. در TUN از Mihomo یا sing-box استفاده می‌شود؛ Xray به‌صورت خودکار به sing-box تبدیل می‌شود.", style = MaterialTheme.typography.bodySmall)
             }
             AnimatedVisibility(
                 visible = tab == 3,
                 enter = fadeIn(tween(240)) + slideInHorizontally(tween(260)) { it / 18 },
                 exit = fadeOut(tween(160)) + slideOutHorizontally(tween(180)) { -it / 24 },
             ) {
+                var upd by remember { mutableStateOf<Update.Info?>(null) }
+                LaunchedEffect(Unit) { upd = withContext(Dispatchers.IO) { Update.latest() } }
                 Text("نسخهٔ فعلی: " + Update.currentVersion, style = MaterialTheme.typography.bodySmall)
+                upd?.let { u ->
+                    Button(onClick = { runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(u.url)) } }) {
+                        Text("نسخهٔ جدید " + u.tag + " آماده است — دانلود")
+                    }
+                }
                 Text("رنگ برنامه", style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     PALETTES.forEachIndexed { i, p ->
-                        Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally, modifier = Modifier.clickable { themeIdx = i; saveTheme(i) }) {
-                            Box(Modifier.size(48.dp).clip(CircleShape)
-                                .background(Brush.linearGradient(listOf(p.primary, p.secondary)))
-                                .border(if (themeIdx == i) 3.dp else 1.dp, if (themeIdx == i) Color.White else Color.Gray, CircleShape))
+                        Column(
+                            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+                            modifier = Modifier.clickable { themeIdx = i; saveTheme(i) },
+                        ) {
+                            Box(
+                                Modifier.size(48.dp).clip(CircleShape)
+                                    .background(Brush.linearGradient(listOf(p.primary, p.secondary)))
+                                    .border(if (themeIdx == i) 3.dp else 1.dp, if (themeIdx == i) Color.White else Color.Gray, CircleShape)
+                            )
                             Text(p.name, style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
+                        glowOn = !glowOn; saveGlow(glowOn)
+                    }.padding(vertical = 8.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("افکت نور پس‌زمینه", color = Color(0xFFF1F5FF), fontSize = 15.sp)
+                        Text("همان درخشش دوگانهٔ نسخهٔ اندروید", color = Color(0xFF8B93AD), fontSize = 12.sp)
+                    }
+                    Switch(
+                        checked = glowOn,
+                        onCheckedChange = { glowOn = it; saveGlow(it) },
+                        colors = SwitchDefaults.colors(
+                            checkedTrackColor = pal.primary, checkedThumbColor = Color.White,
+                            uncheckedTrackColor = Color.White.copy(alpha = 0.10f), uncheckedThumbColor = Color(0xFF8B93AD),
+                            uncheckedBorderColor = Color.Transparent,
+                        ),
+                    )
+                }
             }
+          }
+          DesktopBottomBar(tab, pal.primary) { tab = it }
         }
-  DesktopBottomBar(tab, pal.primary) { tab = it }
       }
     }
-}
 }
 
 @Composable
 private fun DesktopBottomBar(selected: Int, primary: Color, onSelect: (Int) -> Unit) {
-    val labels = listOf("اصلی", "سرورها", "رایگان", "تنظیمات")
-    val symbols = listOf("⌂", "☷", "✧", "⚙")
-    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp).clip(RoundedCornerShape(28.dp)).background(Color.White.copy(alpha = 0.07f)).border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(28.dp)).padding(6.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-        labels.forEachIndexed { index, label ->
+    val items = listOf(
+        Icons.Rounded.Home to "اصلی",
+        Icons.Rounded.Dns to "سرورها",
+        Icons.Rounded.CardGiftcard to "رایگان",
+        Icons.Rounded.Settings to "تنظیمات",
+    )
+    val shape = RoundedCornerShape(28.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.07f))
+            .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
+            .padding(6.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+    ) {
+        items.forEachIndexed { index, (icon, label) ->
             val active = selected == index
-            Row(Modifier.weight(1f).clip(RoundedCornerShape(22.dp)).background(if (active) primary else Color.Transparent).clickable { onSelect(index) }.padding(vertical = 11.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Text(symbols[index], color = if (active) Color.White else Color(0xFF8B93AD), fontSize = 18.sp)
-                if (active) { Spacer(Modifier.width(6.dp)); Text(label, color = Color.White, fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) }
+            val itemColor by animateColorAsState(
+                targetValue = if (active) primary else Color.Transparent,
+                animationSpec = tween(220),
+                label = "nav-item-color",
+            )
+            Row(
+                Modifier
+                    .weight(1f)
+                    .animateContentSize(tween(220))
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(itemColor)
+                    .clickable { onSelect(index) }
+                    .padding(vertical = 11.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            ) {
+                Icon(icon, null, tint = if (active) Color.White else Color(0xFF8B93AD), modifier = Modifier.size(22.dp))
+                if (active) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(label, color = Color.White, fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                }
             }
         }
     }
@@ -770,16 +947,33 @@ private fun DesktopBottomBar(selected: Int, primary: Color, onSelect: (Int) -> U
 private fun DesktopConnectButton(running: Boolean, connecting: Boolean, primary: Color, secondary: Color, onClick: () -> Unit) {
     val transition = rememberInfiniteTransition(label = "desktop-connect-pulse")
     val pulse by transition.animateFloat(0f, 1f, infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart), label = "pulse")
-    val tint = if (running) Color(0xFF34D399) else if (connecting) Color(0xFFFBBF24) else primary
+    val tint by animateColorAsState(
+        if (running) Color(0xFF34D399) else if (connecting) Color(0xFFFBBF24) else primary,
+        label = "connect-tint",
+    )
+    val grad = when {
+        running -> listOf(Color(0xFF34D399), secondary)
+        connecting -> listOf(Color(0xFFFBBF24), Color(0xFFFB7185))
+        else -> listOf(primary, secondary)
+    }
     Box(Modifier.fillMaxWidth(), contentAlignment = androidx.compose.ui.Alignment.Center) {
         Box(Modifier.size(270.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
             if (running || connecting) repeat(3) { index ->
                 val phase = (pulse + index / 3f) % 1f
-                Box(Modifier.size((170 + 100 * phase).dp).border(2.dp, tint.copy(alpha = (1f - phase) * 0.48f), CircleShape))
+                Box(Modifier.size((170 + 100 * phase).dp).border(2.dp, tint.copy(alpha = (1f - phase) * 0.5f), CircleShape))
             }
-            Box(Modifier.size(210.dp).clip(CircleShape).background(Brush.radialGradient(listOf(tint.copy(alpha = 0.32f), Color.Transparent))))
-            Box(Modifier.size(150.dp).clip(CircleShape).background(Brush.linearGradient(if (running) listOf(Color(0xFF34D399), secondary) else if (connecting) listOf(Color(0xFFFBBF24), Color(0xFFFB7185)) else listOf(primary, secondary))).clickable(enabled = !connecting, onClick = onClick), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                Text(if (connecting) "…" else "⏻", color = Color.White, fontSize = 58.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Light)
+            Box(Modifier.size(210.dp).clip(CircleShape).background(Brush.radialGradient(listOf(tint.copy(alpha = 0.35f), Color.Transparent))))
+            Box(
+                Modifier
+                    .size(150.dp)
+                    .shadow(28.dp, CircleShape, ambientColor = tint, spotColor = tint)
+                    .clip(CircleShape)
+                    .background(Brush.linearGradient(grad))
+                    .clickable(enabled = !connecting, onClick = onClick),
+                contentAlignment = androidx.compose.ui.Alignment.Center,
+            ) {
+                if (connecting) Text("…", color = Color.White, fontSize = 58.sp)
+                else Icon(Icons.Rounded.PowerSettingsNew, null, tint = Color.White, modifier = Modifier.size(64.dp))
             }
         }
     }
@@ -1092,21 +1286,87 @@ internal class CoreRunner {
     private val proxyBackup = File(home, "windows-proxy-backup.txt")
     private val proxyKey = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"
 
-    @Synchronized
-    private fun installBundledCore(engine: Engine): File {
-        val name = when (engine) {
+    companion object {
+        private val homeDir = File(System.getProperty("user.home"), ".novax").apply { mkdirs() }
+        private val coresDir = File(homeDir, "cores").apply { mkdirs() }
+        private val readyMarker = File(coresDir, ".ready")
+        private val lock = Any()
+
+        private fun coreName(engine: Engine): String = when (engine) {
             Engine.XRAY, Engine.WIREGUARD -> "xray.exe"
             Engine.CLASH -> "mihomo.exe"
             Engine.SINGBOX -> "sing-box.exe"
         }
-        val target = File(home, "cores/$name")
-        if (target.isFile && target.length() > 0L) return target
-        val stream = javaClass.classLoader.getResourceAsStream("cores/$name")
-            ?: error("هسته $name داخل بسته برنامه پیدا نشد")
-        target.parentFile.mkdirs()
-        stream.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
-        return target
+
+        private fun coreFile(engine: Engine): File = File(coresDir, coreName(engine))
+
+        private fun allCoresPresent(): Boolean =
+            listOf(Engine.XRAY, Engine.CLASH, Engine.SINGBOX).all { coreFile(it).isFile && coreFile(it).length() > 0L }
+
+        private fun readyFingerprint(): String =
+            listOf(Engine.XRAY, Engine.CLASH, Engine.SINGBOX).joinToString("|") {
+                val f = coreFile(it)
+                "${coreName(it)}:${f.length()}:${f.lastModified()}"
+            }
+
+        private fun isAlreadyReady(): Boolean {
+            if (!allCoresPresent() || !readyMarker.isFile) return false
+            return readyMarker.readText().trim() == readyFingerprint()
+        }
+
+        private fun markReady() {
+            readyMarker.writeText(readyFingerprint())
+        }
+
+        /** Extract one core from the package into ~/.novax/cores (or reuse if already there). */
+        fun ensureCoreFile(engine: Engine): File = synchronized(lock) {
+            val target = coreFile(engine)
+            if (target.isFile && target.length() > 0L) return target
+            // Prefer a core sitting next to the exe (installer / portable layout), else classpath bundle.
+            val beside = File(File(System.getProperty("user.dir", ".")), "cores/${coreName(engine)}")
+            if (beside.isFile && beside.length() > 0L) {
+                target.parentFile.mkdirs()
+                beside.copyTo(target, overwrite = true)
+                target.setExecutable(true)
+                return target
+            }
+            val stream = CoreRunner::class.java.classLoader.getResourceAsStream("cores/${coreName(engine)}")
+                ?: error("هسته ${coreName(engine)} داخل بسته برنامه پیدا نشد")
+            target.parentFile.mkdirs()
+            stream.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
+            target.setExecutable(true)
+            return target
+        }
+
+        /**
+         * Called from main() on a background thread before the window shows.
+         * Second launch is near-instant (marker + files already present).
+         * First launch extracts and runs a 1s version probe so Defender scans offline.
+         */
+        fun prepareCoresAtStartup() = synchronized(lock) {
+            if (isAlreadyReady()) return
+            for (engine in listOf(Engine.XRAY, Engine.CLASH, Engine.SINGBOX)) {
+                runCatching {
+                    val bin = ensureCoreFile(engine)
+                    val args = when (engine) {
+                        Engine.XRAY, Engine.WIREGUARD -> listOf(bin.absolutePath, "version")
+                        Engine.CLASH -> listOf(bin.absolutePath, "-v")
+                        Engine.SINGBOX -> listOf(bin.absolutePath, "version")
+                    }
+                    val p = ProcessBuilder(args).redirectErrorStream(true).start()
+                    // Drain quickly; don't hang startup longer than needed.
+                    Thread {
+                        runCatching { p.inputStream.bufferedReader().readText() }
+                    }.apply { isDaemon = true; start() }
+                    if (!p.waitFor(3, TimeUnit.SECONDS)) p.destroyForcibly()
+                }
+            }
+            if (allCoresPresent()) markReady()
+        }
     }
+
+    @Synchronized
+    private fun installBundledCore(engine: Engine): File = ensureCoreFile(engine)
 
     /** Measures real HTTPS latency through the selected Xray outbound, not just the TCP handshake. */
     fun probeXray(config: File, proxyPort: Int): Long {
@@ -1151,14 +1411,14 @@ internal class CoreRunner {
         }
     }
 
-    /** Runs a short validation command and fails with the core's own message if it rejects the config. */
+    /** Fast config check; 5s cap so a bad profile fails quickly instead of blocking Connect. */
     private fun preflight(args: List<String>, dir: File, logName: String, what: String) {
         val checkLog = File(home, logName)
         val checker = ProcessBuilder(args).directory(dir)
             .redirectErrorStream(true).redirectOutput(checkLog).start()
-        if (!checker.waitFor(20, TimeUnit.SECONDS)) {
+        if (!checker.waitFor(5, TimeUnit.SECONDS)) {
             checker.destroyForcibly()
-            error("اعتبارسنجی $what بیش از ۲۰ ثانیه طول کشید؛ گزارش: ${checkLog.absolutePath}")
+            error("اعتبارسنجی $what بیش از ۵ ثانیه طول کشید؛ گزارش: ${checkLog.absolutePath}")
         }
         if (checker.exitValue() != 0) {
             val detail = checkLog.takeIf { it.isFile }?.readText()?.takeLast(4000).orEmpty()
@@ -1213,17 +1473,25 @@ internal class CoreRunner {
         }
 
         val logFile = File(home, "core.log")
-        when (engine) {
+        // Preflight only once per config content; skip on reconnect of the same file for instant toggle.
+        val checkKey = engine.name + target.readText().hashCode()
+        if (checkKey !in validatedConfigs) when (engine) {
             Engine.CLASH -> preflight(listOf(binary.absolutePath, "-t", "-d", runDir.absolutePath, "-f", target.absolutePath), runDir, "mihomo-check.log", "YAML")
             Engine.SINGBOX -> preflight(listOf(binary.absolutePath, "check", "-c", target.absolutePath, "-D", singBoxData.absolutePath), home, "singbox-check.log", "JSON")
             else -> {}
         }
+        validatedConfigs += checkKey
 
         process = ProcessBuilder(args).directory(runDir).redirectErrorStream(true)
             .redirectOutput(logFile).start()
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8)
+        // Core is already warmed; local inbound is usually up in <100ms. Cap at 800ms.
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(800)
         while (process?.isAlive == true && System.nanoTime() < deadline) {
-            Thread.sleep(200)
+            val open = runCatching {
+                java.net.Socket().use { it.connect(java.net.InetSocketAddress("127.0.0.1", port), 30) }
+            }.isSuccess
+            if (open) break
+            Thread.sleep(15)
         }
         check(process?.isAlive == true) {
             val detail = logFile.takeIf { it.isFile }?.readText()?.takeLast(4000).orEmpty()
@@ -1231,26 +1499,42 @@ internal class CoreRunner {
         }
     }
 
+    private val validatedConfigs = mutableSetOf<String>()
+
+    private fun backupProxyIfNeeded() {
+        if (proxyBackup.exists()) return
+        val enable = registryValue("ProxyEnable") ?: "0"
+        val server = registryValue("ProxyServer") ?: ""
+        val override = registryValue("ProxyOverride") ?: ""
+        proxyBackup.writeText("$enable\n$server\n$override")
+    }
+
+    /** v2rayN "Set system proxy": point Windows at the local core inbound. */
     fun enableSystemProxy(port: Int) {
         require(port in 1..65535) { "پورت باید بین 1 و 65535 باشد" }
         check(process?.isAlive == true) { "ابتدا هسته را اجرا کنید" }
-        if (!proxyBackup.exists()) {
-            val enable = registryValue("ProxyEnable") ?: "0"
-            val server = registryValue("ProxyServer") ?: ""
-            val override = registryValue("ProxyOverride") ?: ""
-            proxyBackup.writeText("$enable\n$server\n$override")
-        }
-        powershell("New-ItemProperty -Path 'Registry::$proxyKey' -Name ProxyEnable -PropertyType DWord -Value 1 -Force | Out-Null; New-ItemProperty -Path 'Registry::$proxyKey' -Name ProxyServer -PropertyType String -Value '127.0.0.1:$port' -Force | Out-Null; New-ItemProperty -Path 'Registry::$proxyKey' -Name ProxyOverride -PropertyType String -Value '<local>' -Force | Out-Null;")
-        powershell("Add-Type -Namespace Win32 -Name Native -MemberDefinition '[DllImport(\"wininet.dll\",SetLastError=true)] public static extern bool InternetSetOption(IntPtr h,int o,IntPtr b,int l);'; [Win32.Native]::InternetSetOption([IntPtr]::Zero,39,[IntPtr]::Zero,0) | Out-Null; [Win32.Native]::InternetSetOption([IntPtr]::Zero,37,[IntPtr]::Zero,0) | Out-Null")
+        backupProxyIfNeeded()
+        regAdd("ProxyEnable", "REG_DWORD", "1")
+        regAdd("ProxyServer", "REG_SZ", "127.0.0.1:$port")
+        regAdd("ProxyOverride", "REG_SZ", "<local>")
+        notifyProxyChange()
+    }
+
+    /** v2rayN "Clear system proxy": turn Windows proxy off (keeps a backup for disconnect restore). */
+    fun clearSystemProxyOnly() {
+        backupProxyIfNeeded()
+        regAdd("ProxyEnable", "REG_DWORD", "0")
+        notifyProxyChange()
     }
 
     fun stop() {
         process?.let { running ->
             running.destroy()
-            if (!running.waitFor(3, TimeUnit.SECONDS)) running.destroyForcibly()
+            if (!running.waitFor(1, TimeUnit.SECONDS)) running.destroyForcibly()
         }
         process = null
-        restoreSystemProxy()
+        // Restore proxy off the critical path so Disconnect feels instant.
+        Thread({ runCatching { restoreSystemProxy() } }, "novax-proxy-restore").apply { isDaemon = true; start() }
     }
 
     fun restoreSystemProxy() {
@@ -1258,9 +1542,12 @@ internal class CoreRunner {
         val values = proxyBackup.readLines()
         if (values.isNotEmpty()) {
             val enabled = values[0].toIntOrNull() ?: 0
-            val server = values.getOrElse(1) { "" }.replace("'", "''")
-            val override = values.getOrElse(2) { "" }.replace("'", "''")
-            powershell("New-ItemProperty -Path 'Registry::$proxyKey' -Name ProxyEnable -PropertyType DWord -Value $enabled -Force | Out-Null; if ('$server' -eq '') { Remove-ItemProperty -Path 'Registry::$proxyKey' -Name ProxyServer -ErrorAction SilentlyContinue } else { New-ItemProperty -Path 'Registry::$proxyKey' -Name ProxyServer -PropertyType String -Value '$server' -Force | Out-Null }; if ('$override' -eq '') { Remove-ItemProperty -Path 'Registry::$proxyKey' -Name ProxyOverride -ErrorAction SilentlyContinue } else { New-ItemProperty -Path 'Registry::$proxyKey' -Name ProxyOverride -PropertyType String -Value '$override' -Force | Out-Null }")
+            val server = values.getOrElse(1) { "" }
+            val override = values.getOrElse(2) { "" }
+            regAdd("ProxyEnable", "REG_DWORD", enabled.toString())
+            if (server.isBlank()) regDelete("ProxyServer") else regAdd("ProxyServer", "REG_SZ", server)
+            if (override.isBlank()) regDelete("ProxyOverride") else regAdd("ProxyOverride", "REG_SZ", override)
+            notifyProxyChange()
         }
         proxyBackup.delete()
     }
@@ -1268,20 +1555,42 @@ internal class CoreRunner {
     private fun registryValue(name: String): String? {
         val p = ProcessBuilder("reg.exe", "query", proxyKey, "/v", name).redirectErrorStream(true).start()
         val out = p.inputStream.bufferedReader().readText()
-        p.waitFor(3, TimeUnit.SECONDS)
+        p.waitFor(2, TimeUnit.SECONDS)
         return out.lineSequence().firstOrNull { it.contains(name) }?.trim()?.split(Regex("\\s+"))?.lastOrNull()
     }
 
-    private fun isAdministrator(): Boolean = try {
-        val p = ProcessBuilder("powershell.exe", "-NoProfile", "-Command", "([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)").start()
-        p.inputStream.bufferedReader().readText().trim().equals("True", true) && p.waitFor(5, TimeUnit.SECONDS)
-    } catch (_: Exception) { false }
-
-    private fun powershell(command: String) {
-        val p = ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command).redirectErrorStream(true).start()
-        val output = p.inputStream.bufferedReader().readText()
-        check(p.waitFor(10, TimeUnit.SECONDS) && p.exitValue() == 0) { "تنظیم پراکسی Windows ناموفق بود: $output" }
+    private fun regAdd(name: String, type: String, value: String) {
+        val p = ProcessBuilder("reg.exe", "add", proxyKey, "/v", name, "/t", type, "/d", value, "/f")
+            .redirectErrorStream(true).start()
+        val out = p.inputStream.bufferedReader().readText()
+        check(p.waitFor(3, TimeUnit.SECONDS) && p.exitValue() == 0) { "تنظیم پراکسی Windows ناموفق بود: $out" }
     }
+
+    private fun regDelete(name: String) {
+        val p = ProcessBuilder("reg.exe", "delete", proxyKey, "/v", name, "/f")
+            .redirectErrorStream(true).start()
+        p.inputStream.bufferedReader().readText()
+        p.waitFor(2, TimeUnit.SECONDS)
+    }
+
+    /** Tell WinINet that proxy settings changed — one short PowerShell call instead of two heavy ones. */
+    private fun notifyProxyChange() {
+        runCatching {
+            val p = ProcessBuilder(
+                "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                "Add-Type -Namespace W -Name N -MemberDefinition '[DllImport(\"wininet.dll\")]public static extern bool InternetSetOption(IntPtr h,int o,IntPtr b,int l);';[W.N]::InternetSetOption([IntPtr]::Zero,39,[IntPtr]::Zero,0);[W.N]::InternetSetOption([IntPtr]::Zero,37,[IntPtr]::Zero,0)",
+            ).redirectErrorStream(true).start()
+            p.inputStream.bufferedReader().readText()
+            p.waitFor(3, TimeUnit.SECONDS)
+        }
+    }
+
+    private fun isAdministrator(): Boolean = try {
+        // net session is faster than a full PowerShell identity check.
+        val p = ProcessBuilder("net", "session").redirectErrorStream(true).start()
+        p.inputStream.bufferedReader().readText()
+        p.waitFor(2, TimeUnit.SECONDS) && p.exitValue() == 0
+    } catch (_: Exception) { false }
 }
 
 
