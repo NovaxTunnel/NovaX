@@ -25,11 +25,10 @@ internal object NetStats {
     /** tun=true: bytes of the NovaX TUN adapter (exactly the tunnelled traffic). Otherwise: total of the machine's interfaces. */
     fun read(tun: Boolean = false): Pair<Long, Long>? = runCatching {
         if (tun) {
-            val cmd = "\$s = Get-NetAdapterStatistics -Name 'NovaX-TUN' -ErrorAction Stop; Write-Output (\"\" + \$s.ReceivedBytes + ' ' + \$s.SentBytes)"
-            val p = ProcessBuilder("powershell.exe", "-NoProfile", "-Command", cmd).redirectErrorStream(true).start()
-            val t = p.inputStream.bufferedReader().readText().trim(); p.waitFor()
-            val parts = t.split(Regex("\\s+"))
-            if (parts.size == 2) parts[0].toLong() to parts[1].toLong() else null
+            val p = ProcessBuilder("netsh", "interface", "ipv4", "show", "subinterfaces").redirectErrorStream(true).start()
+            val t = p.inputStream.bufferedReader().readText(); p.waitFor()
+            val m = Regex("(\\d+)\\s+(\\d+)\\s+(\\d+)\\s+(\\d+)\\s+NovaX-TUN").find(t)
+            m?.let { it.groupValues[3].toLong() to it.groupValues[4].toLong() }
         } else {
             val p = ProcessBuilder("netstat", "-e").redirectErrorStream(true).start()
             val text = p.inputStream.bufferedReader().readText(); p.waitFor()
@@ -78,17 +77,17 @@ private fun loadFlag(code: String, proxy: Proxy?): ImageBitmap? {
     return runCatching { org.jetbrains.skia.Image.makeFromEncoded(f.readBytes()).toComposeImageBitmap() }.getOrNull()
 }
 
-/** Android-style glass card. */
+/** Android-style glass card — same radii, alphas and border as app GlassCard. */
 @Composable
 internal fun GlassBox(accent: Color? = null, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(22.dp)
-    val tint = accent ?: Color.White
-    Column(
-        Modifier.fillMaxWidth().clip(shape)
-            .background(tint.copy(alpha = if (accent != null) 0.12f else 0.07f))
-            .border(if (accent != null) 1.5.dp else 1.dp, tint.copy(alpha = if (accent != null) 0.55f else 0.12f), shape)
-            .let { if (onClick != null) it.clickable(onClick = onClick) else it }
-            .padding(16.dp),
-        content = content,
-    )
+    val shape = RoundedCornerShape(24.dp)
+    val bg = if (accent != null) accent.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.06f)
+    val border = if (accent != null) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.10f)
+    val base = Modifier
+        .fillMaxWidth()
+        .clip(shape)
+        .background(bg)
+        .border(if (accent != null) 1.5.dp else 1.dp, border, shape)
+    val m = if (onClick != null) base.clickable(onClick = onClick) else base
+    Column(m.padding(16.dp), content = content)
 }
