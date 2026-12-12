@@ -26,6 +26,20 @@ data class PingQuality(
 
 data class Subscription(val id: String, val name: String, val url: String)
 
+data class SubscriptionInfo(
+    val uploadBytes: Long,
+    val downloadBytes: Long,
+    val totalBytes: Long?,
+    val expireAtEpochSeconds: Long?,
+) {
+    val usedBytes: Long
+        get() {
+            val upload = uploadBytes.coerceAtLeast(0)
+            val download = downloadBytes.coerceAtLeast(0)
+            return if (Long.MAX_VALUE - upload < download) Long.MAX_VALUE else upload + download
+        }
+}
+
 data class AppSettings(
     val fragment: Boolean = false,
     val fragPackets: String = "tlshello",
