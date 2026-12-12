@@ -27,6 +27,7 @@ object Store {
 
     val profiles = MutableStateFlow<List<Profile>>(emptyList())
     val subs = MutableStateFlow<List<Subscription>>(emptyList())
+    val subscriptionInfo = MutableStateFlow<Map<String, SubscriptionInfo>>(emptyMap())
     val freeStatus = MutableStateFlow("")
     val freeFound = MutableStateFlow<List<Pair<Profile, Long>>>(emptyList())
     val expandedSubs = MutableStateFlow<Map<String, Boolean>>(emptyMap())
@@ -85,6 +86,7 @@ object Store {
         sp = ctx.getSharedPreferences("novax", Context.MODE_PRIVATE)
         profiles.value = loadProfiles()
         subs.value = loadSubs()
+        subscriptionInfo.value = loadSubscriptionInfo()
         expandedSubs.value = loadExpandedSubs()
         selectedSubId.value = sp.getString("selected_subscription", null)?.takeIf { id -> id == "__local__" || subs.value.any { it.id == id } }
             ?: subs.value.firstOrNull()?.id ?: "__local__"
@@ -162,6 +164,8 @@ object Store {
     fun deleteSub(id: String) {
         subs.value = subs.value.filter { it.id != id }
         expandedSubs.value = expandedSubs.value - id
+        subscriptionInfo.value = subscriptionInfo.value - id
+        saveSubscriptionInfo()
         saveExpandedSubs()
         profiles.value = profiles.value.filter { it.subId != id }
         if (profiles.value.none { it.id == selectedId.value }) selectedId.value = profiles.value.firstOrNull()?.id
@@ -240,7 +244,7 @@ object Store {
 
     suspend fun refreshSub(sub: Subscription): Int = withContext(Dispatchers.IO) {
         if (sub.url == FreeConfigs.SUB_URL) return@withContext refreshFree()
-        val body = fetch(sub.url)
+        val (body, info) = fetch(sub.url)
         val parsedRaw = LinkParser.parseAny(body).distinctBy { it.link }
         require(parsedRaw.isNotEmpty()) {
             "پاسخ اشتراک دریافت شد، اما هیچ کانفیگ YAML، JSON یا لینک پشتیبانی‌شده‌ای در آن پیدا نشد"
@@ -254,6 +258,8 @@ object Store {
         val oldSelected = selectedProfile()
         val merged = profiles.value.filterNot { it.subId == sub.id } + parsed
         profiles.value = merged
+        subscriptionInfo.value = if (info == null) subscriptionInfo.value - sub.id else subscriptionInfo.value + (sub.id to info)
+        saveSubscriptionInfo()
         val keep = oldSelected?.let { selected -> merged.firstOrNull { it.link == selected.link } }
             ?: merged.firstOrNull { it.id == selectedId.value }
             ?: merged.firstOrNull()
@@ -262,7 +268,7 @@ object Store {
         parsed.size
     }
 
-    private fun fetch(url: String): String {
+    private fun fetch(url: String): Pair<String, SubscriptionInfo?> {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 15000
         c.readTimeout = 25000
@@ -282,7 +288,24 @@ object Store {
             require(!lower.startsWith("<!doctype html") && !lower.startsWith("<html")) {
                 "سرور به‌جای محتوای اشتراک، صفحهٔ HTML برگرداند"
             }
-            return body.removePrefix("\uFEFF")
+            val userInfoHeader = c.getHeaderField("subscription-userinfo")
+                ?: c.getHeaderField("Subscription-Userinfo")
+            val fields = userInfoHeader
+                ?.split(';')
+                ?.mapNotNull { part ->
+                    val key = part.substringBefore('=').trim().lowercase()
+                    val value = part.substringAfter('=', "").trim().toLongOrNull()
+                    if (key.isNotEmpty() && value != null) key to value else null
+                }?.toMap().orEmpty()
+            val info = userInfoHeader?.let {
+                SubscriptionInfo(
+                    uploadBytes = fields["upload"] ?: 0L,
+                    downloadBytes = fields["download"] ?: 0L,
+                    totalBytes = fields["total"]?.takeIf { value -> value > 0L },
+                    expireAtEpochSeconds = fields["expire"]?.takeIf { value -> value > 0L },
+                )
+            }
+            return body.removePrefix("\uFEFF") to info
         } finally {
             c.disconnect()
         }
@@ -396,6 +419,35 @@ object Store {
         val a = JSONArray(sp.getString("subs", "[]"))
         (0 until a.length()).map { val o = a.getJSONObject(it); Subscription(o.getString("id"), o.getString("name"), o.getString("url")) }
     } catch (e: Exception) { emptyList() }
+
+    private fun saveSubscriptionInfo() {
+        val json = JSONObject()
+        subscriptionInfo.value.forEach { (id, info) ->
+            json.put(id, JSONObject()
+                .put("upload", info.uploadBytes)
+                .put("download", info.downloadBytes)
+                .put("total", info.totalBytes ?: -1L)
+                .put("expire", info.expireAtEpochSeconds ?: -1L))
+        }
+        sp.edit().putString("subscription_info", json.toString()).apply()
+    }
+
+    private fun loadSubscriptionInfo(): Map<String, SubscriptionInfo> = try {
+        val json = JSONObject(sp.getString("subscription_info", "{}") ?: "{}")
+        buildMap {
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val id = keys.next()
+                val item = json.optJSONObject(id) ?: continue
+                put(id, SubscriptionInfo(
+                    uploadBytes = item.optLong("upload", 0L),
+                    downloadBytes = item.optLong("download", 0L),
+                    totalBytes = item.optLong("total", -1L).takeIf { it > 0L },
+                    expireAtEpochSeconds = item.optLong("expire", -1L).takeIf { it > 0L },
+                ))
+            }
+        }
+    } catch (_: Exception) { emptyMap() }
 
     private fun saveExpandedSubs() {
         val json = JSONObject()

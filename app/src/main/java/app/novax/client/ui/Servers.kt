@@ -33,6 +33,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.novax.client.R
 import app.novax.client.core.LinkParser
 import app.novax.client.core.Profile
+import app.novax.client.core.SubscriptionInfo
+import app.novax.client.core.fmtBytes
 import app.novax.client.data.Store
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
@@ -59,6 +61,7 @@ fun ServersScreen() {
     val scope = rememberCoroutineScope()
     val profiles by Store.profiles.collectAsStateWithLifecycle()
     val subs by Store.subs.collectAsStateWithLifecycle()
+    val subscriptionInfo by Store.subscriptionInfo.collectAsStateWithLifecycle()
     val selectedSub by Store.selectedSubId.collectAsStateWithLifecycle()
     val sel by Store.selectedId.collectAsStateWithLifecycle()
     val pings by Store.pings.collectAsStateWithLifecycle()
@@ -210,6 +213,7 @@ fun ServersScreen() {
                 items(subs, key = { "subscription-${it.id}" }) { sub ->
                     var subMenu by remember(sub.id) { mutableStateOf(false) }
                     GlassCard(Modifier.fillMaxWidth(), onClick = { Store.selectSubscription(sub.id); section = 1 }) {
+                        Column(Modifier.fillMaxWidth()) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.Link, null, tint = Violet, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(10.dp))
@@ -232,6 +236,8 @@ fun ServersScreen() {
                                 }
                             }
                             Icon(Icons.Rounded.ChevronRight, null, tint = TextLo)
+                        }
+                        subscriptionInfo[sub.id]?.let { SubscriptionInfoCard(it) }
                         }
                     }
                 }
@@ -359,6 +365,75 @@ fun ServersScreen() {
             },
             dismissButton = { TextButton(onClick = { subDialog = false }) { Text(stringResource(R.string.cancel), color = TextLo) } },
         )
+    }
+}
+
+@Composable
+private fun SubscriptionInfoCard(info: SubscriptionInfo) {
+    val total = info.totalBytes
+    val expire = info.expireAtEpochSeconds
+    val daysLeft = expire?.let {
+        val remaining = it * 1000L - System.currentTimeMillis()
+        if (remaining <= 0L) 0L else (remaining + 86_399_999L) / 86_400_000L
+    }
+    val progress = if (total != null && total > 0L) {
+        (info.usedBytes.toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f)
+    } else 0f
+
+    Column(
+        Modifier.fillMaxWidth()
+            .padding(top = 10.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(DialogBg.copy(alpha = 0.62f))
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.DataUsage, null, tint = Cyan, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(7.dp))
+            Text("مصرف حجم", color = TextHi, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.weight(1f))
+            Text(
+                if (total == null) "حجم نامحدود" else "${fmtBytes(info.usedBytes)} / ${fmtBytes(total)}",
+                color = if (total == null) Mint else TextHi,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        if (total != null) {
+            Box(
+                Modifier.fillMaxWidth().height(6.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(TextLo.copy(alpha = 0.20f)),
+            ) {
+                Box(
+                    Modifier.fillMaxWidth(progress).height(6.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Cyan),
+                )
+            }
+            Text(
+                "${(progress * 100).toInt()}٪ مصرف شده",
+                color = TextLo,
+                fontSize = 10.sp,
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Schedule, null, tint = Violet, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(7.dp))
+            Text("زمان اشتراک", color = TextLo, fontSize = 11.sp)
+            Spacer(Modifier.weight(1f))
+            Text(
+                when {
+                    expire == null -> "زمان نامحدود"
+                    daysLeft == 0L -> "منقضی شده"
+                    else -> "$daysLeft روز باقی‌مانده"
+                },
+                color = if (daysLeft == 0L) Rose else TextHi,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
     }
 }
 
